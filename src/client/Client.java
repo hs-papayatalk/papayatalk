@@ -66,6 +66,12 @@ public class Client {
                             String reason = args[2];
                             JOptionPane.showMessageDialog(null, reason);
                             break;
+                        case "/friend_list":
+                            handleFriendList(args);
+                            break;
+                        case "/friend_notify":
+                            handleFriendNotify(args);
+                            break;
                     }
                 }
             } catch (IOException e) {
@@ -87,6 +93,22 @@ public class Client {
                 mainFrame = new MainFrame(this);
                 mainFrame.setVisible(true);
                 break;
+        }
+    }
+
+    void handleFriendList(String[] args) {
+        mainFrame.friendModel.clear();
+        for (int i = 1; i < args.length; i += 2) {
+            String id = args[i];
+            String name = args[i + 1];
+            mainFrame.friendModel.addElement(name + " (" + id + ")");
+        }
+    }
+
+    void handleFriendNotify(String[] args) {
+        String id = args[1];
+        if (!mainFrame.requestModel.contains(id)) {
+            mainFrame.requestModel.addElement(id);
         }
     }
 }

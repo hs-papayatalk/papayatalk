@@ -11,7 +11,7 @@ public class UserThread extends Thread {
     Socket socket;
     BufferedReader reader;
     PrintWriter writer;
-    String loginId;
+    User user;
 
     UserThread(Server server, Socket socket) throws IOException {
         this.server = server;
@@ -29,7 +29,7 @@ public class UserThread extends Thread {
             }
         }
         writer.println(cmd);
-        System.out.printf("[send -> %s] %s\n", loginId, cmd);
+        System.out.printf("[send -> %s] %s\n", user, cmd);
     }
 
     @Override
@@ -37,7 +37,7 @@ public class UserThread extends Thread {
         try {
             String cmd;
             while ((cmd = reader.readLine()) != null) {
-                System.out.printf("[recv <- %s] %s\n", loginId, cmd);
+                System.out.printf("[recv <- %s] %s\n", user, cmd);
                 String[] args = cmd.split("\t", -1);
 
                 switch (args[0]) {
@@ -46,6 +46,12 @@ public class UserThread extends Thread {
                         break;
                     case "/login":
                         handleLogin(args);
+                        break;
+                    case "/friend_req":
+                        handleFriendReq(args);
+                        break;
+                    case "/friend_res":
+                        handleFriendRes(args);
                         break;
                 }
             }
@@ -84,15 +90,54 @@ public class UserThread extends Thread {
             send("/error", "/login", "이미 접속 중인 아이디");
             return;
         }
-        loginId = user.id;
+        this.user = user;
         send("/ok", "/login", user.name);
-        System.out.printf("%s 로그인. 현재 접속자 수: %d\n", loginId, server.onlineUsers.size());
+        System.out.printf("%s 로그인. 현재 접속자 수: %d\n", user, server.onlineUsers.size());
+
+        server.sendFriendList(user);
+        for (User requester : user.friendRequests) {
+            send("/friend_notify", requester.id, requester.name);
+        }
+    }
+
+    void handleFriendReq(String[] args) {
+        User target = server.users.get(args[1]);
+        if (target == null || target == user) {
+            send("/error", "/friend_req", "추가할 수 없는 아이디");
+            return;
+        }
+        if (user.friends.contains(target)) {
+            send("/error", "/friend_req", "이미 친구인 아이디");
+            return;
+        }
+        if (user.friendRequests.contains(target)) {
+            send("/error", "/friend_req", "이미 나에게 친구 요청을 보낸 아이디");
+            return;
+        }
+        target.friendRequests.add(user);
+        send("/ok", "/friend_req");
+        server.sendTo(target, "/friend_notify", user.id, user.name);
+    }
+
+    void handleFriendRes(String[] args) {
+        User requester = server.users.get(args[1]);
+        String answer = args[2];
+        if (requester == null || !user.friendRequests.remove(requester)) {
+            send("/error", "/friend_res", "받은 적 없는 친구 요청");
+            return;
+        }
+        if (answer.equals("accept")) {
+            user.friends.add(requester);
+            requester.friends.add(user);
+            server.sendFriendList(user);
+            server.sendFriendList(requester);
+        }
     }
 
     void logout() {
-        if (loginId != null) {
-            server.onlineUsers.remove(loginId);
-            System.out.printf("%s 로그아웃. 현재 접속자 수: %d\n", loginId, server.onlineUsers.size());
+        if (user != null) {
+            server.onlineUsers.remove(user.id);
+            System.out.printf("%s 로그아웃. 현재 접속자 수: %d\n", user, server.onlineUsers.size());
         }
         try {
             socket.close();

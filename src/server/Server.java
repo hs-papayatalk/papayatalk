@@ -3,6 +3,7 @@ package server;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class Server {
@@ -25,5 +26,22 @@ public class Server {
             System.out.printf("새 연결: %s\n", socket);
             new UserThread(this, socket).start();
         }
+    }
+
+    void sendTo(User user, Object... args) {
+        UserThread thread = onlineUsers.get(user.id);
+        if (thread != null) {
+            thread.send(args);
+        }
+    }
+
+    void sendFriendList(User user) {
+        ArrayList<String> args = new ArrayList<>();
+        args.add("/friend_list");
+        for (User friend : user.friends) {
+            args.add(friend.id);
+            args.add(friend.name);
+        }
+        sendTo(user, args.toArray());
     }
 }
