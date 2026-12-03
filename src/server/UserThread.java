@@ -16,132 +16,317 @@ public class UserThread extends Thread {
     UserThread(Server server, Socket socket) throws IOException {
         this.server = server;
         this.socket = socket;
+
         reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+
         writer = new PrintWriter(socket.getOutputStream(), true);
     }
 
-    void send(Object... args) {
-        String cmd = "";
+    synchronized void send(Object... args) {
+        StringBuilder cmd = new StringBuilder();
+
         for (int i = 0; i < args.length; i++) {
-            cmd += args[i];
-            if (i < args.length - 1) {
-                cmd += "\t";
+            if (i > 0) {
+                cmd.append('\t');
             }
+
+            cmd.append(args[i]);
         }
-        writer.println(cmd);
-        System.out.printf("[send -> %s] %s\n", user, cmd);
+
+        writer.println(cmd.toString());
+
+        if (args.length > 0) {
+            System.out.printf("[send] %s%n", args[0]);
+        }
     }
 
     @Override
     public void run() {
         try {
             String cmd;
+
             while ((cmd = reader.readLine()) != null) {
-                System.out.printf("[recv <- %s] %s\n", user, cmd);
                 String[] args = cmd.split("\t", -1);
 
-                switch (args[0]) {
-                    case "/signup":
-                        handleSignup(args);
-                        break;
-                    case "/login":
-                        handleLogin(args);
-                        break;
-                    case "/friend_req":
-                        handleFriendReq(args);
-                        break;
-                    case "/friend_res":
-                        handleFriendRes(args);
-                        break;
+                System.out.printf("[recv] %s%n", args[0]);
+
+                if (args[0].equals("/quit")) {
+                    break;
+                }
+
+                synchronized (server) {
+                    handleCommand(args);
                 }
             }
-            System.out.printf("연결 끊김: %s\n", socket);
         } catch (IOException e) {
-            System.out.printf("연결 끊김: %s\n", socket);
+            System.out.println("연결 종료: " + e.getMessage());
         } finally {
             logout();
         }
     }
 
+    void handleCommand(String[] args) {
+        String command = args[0];
+
+        if (!command.equals("/signup")&& !command.equals("/login") && user == null) {
+            send("/error", command, "로그인 후 이용해 주세요.");
+            return;
+        }
+
+        switch (command) {
+            case "/signup":
+                handleSignup(args);
+                break;
+
+            case "/login":
+                handleLogin(args);
+                break;
+
+            case "/user_search":
+                handleUserSearch(args);
+                break;
+
+            case "/friend_req":
+                handleFriendReq(args);
+                break;
+
+            case "/friend_res":
+                handleFriendRes(args);
+                break;
+
+            default:
+                send("/error", command, "알 수 없는 명령어입니다.");
+        }
+    }
+
+    boolean checkLength(String[] args, int expected) {
+        if (args.length != expected) {
+            send("/error",args[0],"메시지 형식이 올바르지 않습니다.");
+            return false;
+        }
+
+        return true;
+    }
+
+    boolean saveChanges() {
+        try {
+            server.saveData();
+            return true;
+        } catch (IOException e) {
+            System.err.println("데이터 저장 실패: " + e.getMessage());
+            return false;
+        }
+    }
+
+    void sendSaveError(String command) {
+        send("/error", command,"데이터를 저장하지 못해 작업을 취소했습니다. 잠시 후 다시 시도해 주세요.");
+    }
+
     void handleSignup(String[] args) {
+        if (!checkLength(args, 4)) {
+            return;
+        }
+
+        if (user != null) {
+            send("/error","/signup", "로그인 상태에서는 회원가입할 수 없습니다.");
+            return;
+        }
+
         String id = args[1];
         String pw = args[2];
         String name = args[3];
-        if (id.isEmpty() || pw.isEmpty() || name.isEmpty()) {
-            send("/error", "/signup", "빈 칸 없이 입력해 주세요");
+
+        if (id.trim().isEmpty()|| pw.isEmpty()|| name.trim().isEmpty()) {
+            send("/error", "/signup", "빈 칸 없이 입력해 주세요.");
             return;
         }
-        if (server.users.putIfAbsent(id, new User(id, pw, name)) != null) {
-            send("/error", "/signup", "이미 존재하는 아이디");
+
+        User newUser = new User(id, pw, name);
+
+        if (server.users.putIfAbsent(id, newUser) != null) {
+            send("/error","/signup","이미 존재하는 아이디입니다.");
             return;
         }
+
+        if (!saveChanges()) {
+            server.users.remove(id, newUser);
+            sendSaveError("/signup");
+            return;
+        }
+
         send("/ok", "/signup");
     }
 
     void handleLogin(String[] args) {
+        if (!checkLength(args, 3)) {
+            return;
+        }
+
+        if (this.user != null) {
+            send("/error","/login","이미 로그인한 연결입니다.");
+            return;
+        }
+
         String id = args[1];
         String pw = args[2];
-        User user = server.users.get(id);
-        if (user == null || !user.pw.equals(pw)) {
-            send("/error", "/login", "아이디 또는 비밀번호가 틀림");
+
+        User loginUser = server.users.get(id);
+
+        if (loginUser == null || !loginUser.pw.equals(pw)) {
+            send(
+                    "/error",
+                    "/login",
+                    "아이디 또는 비밀번호가 틀립니다.");
             return;
         }
-        if (server.onlineUsers.putIfAbsent(user.id, this) != null) {
-            send("/error", "/login", "이미 접속 중인 아이디");
+
+        if (server.onlineUsers.putIfAbsent(
+                loginUser.id, this) != null) {
+            send("/error","/login","이미 접속 중인 아이디입니다.");
             return;
         }
-        this.user = user;
+
+        this.user = loginUser;
+
         send("/ok", "/login", user.name);
-        System.out.printf("%s 로그인. 현재 접속자 수: %d\n", user, server.onlineUsers.size());
+
+        System.out.printf("%s 로그인. 현재 접속자 수: %d%n", user.id, server.onlineUsers.size());
 
         server.sendFriendList(user);
+
         for (User requester : user.friendRequests) {
-            send("/friend_notify", requester.id, requester.name);
+            send("/friend_notify",requester.id, requester.name);
         }
+    }
+
+    void handleUserSearch(String[] args) {
+        if (!checkLength(args, 2)) {
+            return;
+        }
+
+        String targetId = args[1];
+
+        if (targetId.trim().isEmpty()) {
+            send("/error","/user_search","검색할 아이디를 입력해 주세요.");
+            return;
+        }
+
+        User target = server.users.get(targetId);
+
+        if (target == null) {
+            send("/error", "/user_search", "존재하지 않는 아이디입니다.");
+            return;
+        }
+
+        if (target == user) {
+            send("/error", "/user_search","자기 자신은 친구로 추가할 수 없습니다.");
+            return;
+        }
+
+        send("/user_search_result",target.id, target.name);
     }
 
     void handleFriendReq(String[] args) {
+        if (!checkLength(args, 2)) {
+            return;
+        }
+
         User target = server.users.get(args[1]);
+
         if (target == null || target == user) {
-            send("/error", "/friend_req", "추가할 수 없는 아이디");
+            send("/error", "/friend_req", "추가할 수 없는 아이디입니다.");
             return;
         }
+
         if (user.friends.contains(target)) {
-            send("/error", "/friend_req", "이미 친구인 아이디");
+            send("/error","/friend_req","이미 친구인 아이디입니다.");
             return;
         }
+
         if (user.friendRequests.contains(target)) {
-            send("/error", "/friend_req", "이미 나에게 친구 요청을 보낸 아이디");
+            send("/error","/friend_req","상대방이 먼저 요청했습니다. 받은 요청에서 수락해 주세요.");
             return;
         }
-        target.friendRequests.add(user);
+
+        if (!target.friendRequests.add(user)) {
+            send("/error", "/friend_req","이미 친구 요청을 보냈습니다.");
+            return;
+        }
+
+        if (!saveChanges()) {
+            target.friendRequests.remove(user);
+            sendSaveError("/friend_req");
+            return;
+        }
+
         send("/ok", "/friend_req");
-        server.sendTo(target, "/friend_notify", user.id, user.name);
+
+        server.sendTo( target,"/friend_notify",user.id,user.name);
     }
 
     void handleFriendRes(String[] args) {
-        User requester = server.users.get(args[1]);
-        String answer = args[2];
-        if (requester == null || !user.friendRequests.remove(requester)) {
-            send("/error", "/friend_res", "받은 적 없는 친구 요청");
+        if (!checkLength(args, 3)) {
             return;
         }
-        if (answer.equals("accept")) {
-            user.friends.add(requester);
-            requester.friends.add(user);
+
+        User requester = server.users.get(args[1]);
+        String answer = args[2];
+
+        if (!answer.equals("accept")&& !answer.equals("reject")) {
+            send( "/error","/friend_res", "응답은 accept 또는 reject여야 합니다.");
+            return;
+        }
+
+        if (requester == null|| !user.friendRequests.remove(requester)) {
+            send("/error", "/friend_res","받은 적 없거나 이미 처리한 친구 요청입니다.");
+            return;
+        }
+
+        boolean accepted = answer.equals("accept");
+        boolean addedToUser = false;
+        boolean addedToRequester = false;
+
+        if (accepted) {
+            addedToUser = user.friends.add(requester);
+            addedToRequester = requester.friends.add(user);
+        }
+
+        if (!saveChanges()) {
+            user.friendRequests.add(requester);
+
+            if (addedToUser) {
+                user.friends.remove(requester);
+            }
+
+            if (addedToRequester) {
+                requester.friends.remove(user);
+            }
+
+            sendSaveError("/friend_res");
+            return;
+        }
+
+        send("/ok","/friend_res",requester.id, answer);
+
+        if (accepted) {
             server.sendFriendList(user);
             server.sendFriendList(requester);
         }
     }
 
     void logout() {
-        if (user != null) {
-            server.onlineUsers.remove(user.id);
-            System.out.printf("%s 로그아웃. 현재 접속자 수: %d\n", user, server.onlineUsers.size());
+        synchronized (server) {
+            if (user != null) {
+                server.onlineUsers.remove(user.id, this);
+
+                System.out.printf("%s 로그아웃. 현재 접속자 수: %d%n", user.id, server.onlineUsers.size());
+            }
         }
+
         try {
             socket.close();
         } catch (IOException e) {
+            System.err.println("소켓 종료 실패: " + e.getMessage());
         }
     }
 }

@@ -7,6 +7,7 @@ import java.io.PrintWriter;
 import java.net.Socket;
 
 import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
 
 public class Client {
     static final String DEFAULT_HOST = "127.0.0.1";
@@ -17,36 +18,84 @@ public class Client {
     PrintWriter writer;
     String name;
 
+    volatile boolean connected;
+
     LoginFrame loginFrame;
     SignupDialog signupDialog;
     MainFrame mainFrame;
+    UserSearchDialog userSearchDialog;
 
     public static void main(String[] args) throws IOException {
         String host = args.length > 0 ? args[0] : DEFAULT_HOST;
-        int port = args.length > 1 ? Integer.parseInt(args[1]) : DEFAULT_PORT;
+        int port = args.length > 1
+                ? Integer.parseInt(args[1])
+                : DEFAULT_PORT;
+
         new Client().start(host, port);
     }
 
     void start(String host, int port) throws IOException {
         socket = new Socket(host, port);
-        reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+        reader = new BufferedReader(
+                new InputStreamReader(socket.getInputStream()));
         writer = new PrintWriter(socket.getOutputStream(), true);
-        new ListenThread().start();
+        connected = true;
 
-        loginFrame = new LoginFrame(this);
-        loginFrame.setVisible(true);
+        SwingUtilities.invokeLater(() -> {
+            loginFrame = new LoginFrame(this);
+            loginFrame.setVisible(true);
+            new ListenThread().start();
+        });
     }
 
-    void send(Object... args) {
-        String cmd = "";
-        for (int i = 0; i < args.length; i++) {
-            cmd += args[i];
-            if (i < args.length - 1) {
-                cmd += "\t";
-            }
+    boolean send(Object... args) {
+        if (!connected) {
+            JOptionPane.showMessageDialog(
+                    null,
+                    "서버와 연결되어 있지 않습니다. 프로그램을 다시 실행해 주세요.");
+            return false;
         }
-        writer.println(cmd);
-        System.out.printf("[send] %s\n", cmd);
+
+        StringBuilder cmd = new StringBuilder();
+
+        for (int i = 0; i < args.length; i++) {
+            String value = String.valueOf(args[i]);
+
+            if (value.contains("\t")
+                    || value.contains("\r")
+                    || value.contains("\n")) {
+                JOptionPane.showMessageDialog(
+                        null,
+                        "입력값에 탭이나 줄바꿈을 사용할 수 없습니다.");
+                return false;
+            }
+
+            if (i > 0) {
+                cmd.append('\t');
+            }
+
+            cmd.append(value);
+        }
+
+        writer.println(cmd.toString());
+
+        if (writer.checkError()) {
+            connected = false;
+
+            try {
+                socket.close();
+            } catch (IOException e) {
+                System.err.println("소켓 종료 오류: " + e.getMessage());
+            }
+
+            return false;
+        }
+
+        if (args.length > 0) {
+            System.out.printf("[send] %s%n", args[0]);
+        }
+
+        return true;
     }
 
     class ListenThread extends Thread {
@@ -54,61 +103,157 @@ public class Client {
         public void run() {
             try {
                 String cmd;
+
                 while ((cmd = reader.readLine()) != null) {
-                    System.out.printf("[recv] %s\n", cmd);
                     String[] args = cmd.split("\t", -1);
 
-                    switch (args[0]) {
-                        case "/ok":
-                            handleOk(args);
-                            break;
-                        case "/error":
-                            String reason = args[2];
-                            JOptionPane.showMessageDialog(null, reason);
-                            break;
-                        case "/friend_list":
-                            handleFriendList(args);
-                            break;
-                        case "/friend_notify":
-                            handleFriendNotify(args);
-                            break;
-                    }
+                    SwingUtilities.invokeLater(
+                            () -> handleServerMessage(args));
                 }
             } catch (IOException e) {
+                System.out.println(
+                        "서버 통신 종료: " + e.getMessage());
+            } finally {
+                connected = false;
+
+                try {
+                    socket.close();
+                } catch (IOException e) {
+                    System.err.println(
+                            "소켓 종료 오류: " + e.getMessage());
+                }
+
+                SwingUtilities.invokeLater(() -> {
+                    if (userSearchDialog != null) {
+                        userSearchDialog.showError(
+                                "서버 연결이 끊겼습니다.");
+                        userSearchDialog.dispose();
+                    }
+
+                    JOptionPane.showMessageDialog(
+                            null,
+                            "서버 연결이 끊겼습니다. 프로그램을 다시 실행해 주세요.");
+                });
             }
-            System.out.println("서버 연결 끊김");
+        }
+    }
+
+    void handleServerMessage(String[] args) {
+        switch (args[0]) {
+            case "/ok":
+                if (args.length >= 2) {
+                    handleOk(args);
+                }
+                break;
+
+            case "/error":
+                if (args.length >= 3) {
+                    if (args[1].equals("/user_search")
+                            && userSearchDialog != null) {
+                        userSearchDialog.showError(args[2]);
+                    } else {
+                        JOptionPane.showMessageDialog(null, args[2]);
+                    }
+                }
+                break;
+
+            case "/friend_list":
+                if (mainFrame != null
+                        && args.length % 2 == 1) {
+                    handleFriendList(args);
+                }
+                break;
+
+            case "/friend_notify":
+                if (mainFrame != null && args.length >= 3) {
+                    handleFriendNotify(args);
+                }
+                break;
+
+            case "/user_search_result":
+                if (args.length == 3
+                        && userSearchDialog != null) {
+                    userSearchDialog.showResult(args[1], args[2]);
+                }
+                break;
+
+            default:
+                System.out.println(
+                        "처리하지 않은 명령어: " + args[0]);
         }
     }
 
     void handleOk(String[] args) {
         String request = args[1];
+
         switch (request) {
             case "/signup":
-                signupDialog.dispose();
-                JOptionPane.showMessageDialog(loginFrame, "회원가입 완료! 로그인해 주세요.");
+                if (signupDialog != null) {
+                    signupDialog.dispose();
+                }
+
+                JOptionPane.showMessageDialog(
+                        loginFrame,
+                        "회원가입 완료! 로그인해 주세요.");
                 break;
+
             case "/login":
+                if (args.length != 3 || mainFrame != null) {
+                    return;
+                }
+
                 name = args[2];
                 loginFrame.dispose();
                 mainFrame = new MainFrame(this);
                 mainFrame.setVisible(true);
+                break;
+
+            case "/friend_req":
+                JOptionPane.showMessageDialog(
+                        mainFrame,
+                        "친구 요청을 보냈습니다.");
+                break;
+
+            case "/friend_res":
+                if (args.length == 4 && mainFrame != null) {
+                    mainFrame.requestModel.removeElement(args[2]);
+                }
                 break;
         }
     }
 
     void handleFriendList(String[] args) {
         mainFrame.friendModel.clear();
+
         for (int i = 1; i < args.length; i += 2) {
             String id = args[i];
-            String name = args[i + 1];
-            mainFrame.friendModel.addElement(name + " (" + id + ")");
+            String nickname = args[i + 1];
+
+            mainFrame.friendModel.addElement(
+                    nickname + " (" + id + ")");
         }
     }
 
     void handleFriendNotify(String[] args) {
         String id = args[1];
+
         if (!mainFrame.requestModel.contains(id)) {
             mainFrame.requestModel.addElement(id);
         }
+    }
+
+    void openUserSearch(String initialId) {
+        if (!connected) {
+            JOptionPane.showMessageDialog(
+                    mainFrame,
+                    "서버와 연결되어 있지 않습니다.");
+            return;
+        }
+
+        if (userSearchDialog == null) {
+            userSearchDialog = new UserSearchDialog(this, mainFrame);
+        }
+
+        userSearchDialog.open(initialId);
     }
 }
