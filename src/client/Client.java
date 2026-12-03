@@ -3,8 +3,10 @@ package client;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
@@ -19,6 +21,7 @@ public class Client {
     String name;
 
     volatile boolean connected;
+    volatile boolean closing;
 
     LoginFrame loginFrame;
     SignupDialog signupDialog;
@@ -36,9 +39,11 @@ public class Client {
 
     void start(String host, int port) throws IOException {
         socket = new Socket(host, port);
+        // 서버와 동일하게 UTF-8 인코딩을 명시해 한글 깨짐 방지
         reader = new BufferedReader(
-                new InputStreamReader(socket.getInputStream()));
-        writer = new PrintWriter(socket.getOutputStream(), true);
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        writer = new PrintWriter(
+                new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
         connected = true;
 
         SwingUtilities.invokeLater(() -> {
@@ -48,7 +53,7 @@ public class Client {
         });
     }
 
-    boolean send(Object... args) {
+    synchronized boolean send(Object... args) {
         if (!connected) {
             JOptionPane.showMessageDialog(
                     null,
@@ -98,6 +103,25 @@ public class Client {
         return true;
     }
 
+    // 정상 종료 시 서버에 /quit을 보내고 소켓 정리
+    void quit() {
+        if (closing) {
+            return;
+        }
+        closing = true;
+        if (connected) {
+            send("/quit");
+        }
+        connected = false;
+        try {
+            if (socket != null) {
+                socket.close();
+            }
+        } catch (IOException e) {
+            System.err.println("소켓 종료 오류: " + e.getMessage());
+        }
+    }
+
     class ListenThread extends Thread {
         @Override
         public void run() {
@@ -123,17 +147,19 @@ public class Client {
                             "소켓 종료 오류: " + e.getMessage());
                 }
 
-                SwingUtilities.invokeLater(() -> {
-                    if (userSearchDialog != null) {
-                        userSearchDialog.showError(
-                                "서버 연결이 끊겼습니다.");
-                        userSearchDialog.dispose();
-                    }
+                if (!closing) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (userSearchDialog != null) {
+                            userSearchDialog.showError(
+                                    "서버 연결이 끊겼습니다.");
+                            userSearchDialog.dispose();
+                        }
 
-                    JOptionPane.showMessageDialog(
-                            null,
-                            "서버 연결이 끊겼습니다. 프로그램을 다시 실행해 주세요.");
-                });
+                        JOptionPane.showMessageDialog(
+                                null,
+                                "서버 연결이 끊겼습니다. 프로그램을 다시 실행해 주세요.");
+                    });
+                }
             }
         }
     }
@@ -219,16 +245,24 @@ public class Client {
                     mainFrame.requestModel.removeElement(args[2]);
                 }
                 break;
+
+            case "/friend_del":
+                JOptionPane.showMessageDialog(
+                        mainFrame,
+                        "친구를 삭제했습니다.");
+                break;
         }
     }
 
     void handleFriendList(String[] args) {
         mainFrame.friendModel.clear();
+        mainFrame.friendIds.clear();
 
         for (int i = 1; i < args.length; i += 2) {
             String id = args[i];
             String nickname = args[i + 1];
 
+            mainFrame.friendIds.add(id);
             mainFrame.friendModel.addElement(
                     nickname + " (" + id + ")");
         }

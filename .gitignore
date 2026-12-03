@@ -1,0 +1,15 @@
+# Eclipse
+/bin/
+/out/
+*.class
+.project
+.classpath
+.settings/
+.metadata/
+
+# Runtime data
+/data/
+
+# OS
+.DS_Store
+Thumbs.db

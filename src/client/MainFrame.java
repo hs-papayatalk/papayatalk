@@ -1,5 +1,9 @@
 package client;
 
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.ArrayList;
+
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JFrame;
@@ -13,14 +17,24 @@ import javax.swing.ListSelectionModel;
 
 public class MainFrame extends JFrame {
     DefaultListModel<String> friendModel = new DefaultListModel<>();
+    ArrayList<String> friendIds = new ArrayList<>();
     DefaultListModel<String> requestModel = new DefaultListModel<>();
 
     MainFrame(Client client) {
         setTitle("파파야톡");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         setSize(300, 500);
         setResizable(false);
         setLocationRelativeTo(null);
+
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                client.quit();
+                dispose();
+                System.exit(0);
+            }
+        });
 
         JPanel cPane = new JPanel();
         cPane.setLayout(null);
@@ -32,10 +46,16 @@ public class MainFrame extends JFrame {
         cPane.add(nameLabel);
 
         JLabel friendLabel = new JLabel("친구 목록");
-        friendLabel.setBounds(20, 40, 240, 30);
+        friendLabel.setBounds(20, 40, 160, 30);
         cPane.add(friendLabel);
 
+        JButton delBtn = new JButton("삭제");
+        delBtn.setBounds(190, 42, 70, 24);
+        cPane.add(delBtn);
+
         JList<String> friendList = new JList<>(friendModel);
+        friendList.setSelectionMode(
+                ListSelectionModel.SINGLE_SELECTION);
         JScrollPane friendScroll = new JScrollPane(friendList);
         friendScroll.setBounds(20, 70, 240, 130);
         cPane.add(friendScroll);
@@ -70,6 +90,27 @@ public class MainFrame extends JFrame {
 
         searchBtn.addActionListener(e -> {
             client.openUserSearch(idText.getText());
+        });
+
+        delBtn.addActionListener(e -> {
+            int idx = friendList.getSelectedIndex();
+
+            if (idx < 0 || idx >= friendIds.size()) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "삭제할 친구를 선택해 주세요.");
+                return;
+            }
+
+            int ok = JOptionPane.showConfirmDialog(
+                    this,
+                    "선택한 친구를 삭제할까요?",
+                    "친구 삭제",
+                    JOptionPane.YES_NO_OPTION);
+
+            if (ok == JOptionPane.YES_OPTION) {
+                client.send("/friend_del", friendIds.get(idx));
+            }
         });
 
         idText.addActionListener(e -> {

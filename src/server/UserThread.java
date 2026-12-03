@@ -3,8 +3,10 @@ package server;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 
 public class UserThread extends Thread {
     Server server;
@@ -17,9 +19,10 @@ public class UserThread extends Thread {
         this.server = server;
         this.socket = socket;
 
-        reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+        // OS별 기본 인코딩 차이(Windows MS949 / Mac UTF-8)로 인한 한글 깨짐 방지
+        reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
 
-        writer = new PrintWriter(socket.getOutputStream(), true);
+        writer = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
     }
 
     synchronized void send(Object... args) {
@@ -92,6 +95,10 @@ public class UserThread extends Thread {
 
             case "/friend_res":
                 handleFriendRes(args);
+                break;
+
+            case "/friend_del":
+                handleFriendDel(args);
                 break;
 
             default:
@@ -312,6 +319,37 @@ public class UserThread extends Thread {
             server.sendFriendList(user);
             server.sendFriendList(requester);
         }
+    }
+
+    void handleFriendDel(String[] args) {
+        if (!checkLength(args, 2)) {
+            return;
+        }
+
+        User target = server.users.get(args[1]);
+
+        if (target == null || !user.friends.remove(target)) {
+            send("/error", "/friend_del", "친구 목록에 없는 아이디입니다.");
+            return;
+        }
+
+        boolean removedFromTarget = target.friends.remove(user);
+
+        // 파일 저장 실패 시 메모리 상태를 원래대로 복구
+        if (!saveChanges()) {
+            user.friends.add(target);
+
+            if (removedFromTarget) {
+                target.friends.add(user);
+            }
+
+            sendSaveError("/friend_del");
+            return;
+        }
+
+        send("/ok", "/friend_del", target.id);
+        server.sendFriendList(user);
+        server.sendFriendList(target);
     }
 
     void logout() {
