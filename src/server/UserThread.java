@@ -3,8 +3,10 @@ package server;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 
 public class UserThread extends Thread {
     Server server;
@@ -16,18 +18,21 @@ public class UserThread extends Thread {
     UserThread(Server server, Socket socket) throws IOException {
         this.server = server;
         this.socket = socket;
-        reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-        writer = new PrintWriter(socket.getOutputStream(), true);
+        // 환경별 인코딩 차이에 따른 한글 깨짐 방지
+        reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        writer = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
     }
 
-    void send(Object... args) {
-        String cmd = "";
+    // 단체 채팅·알림 동시 전송 시 패킷 섞임 방지
+    synchronized void send(Object... args) {
+        StringBuilder sb = new StringBuilder();
         for (int i = 0; i < args.length; i++) {
-            cmd += args[i];
+            sb.append(args[i]);
             if (i < args.length - 1) {
-                cmd += "\t";
+                sb.append("\t");
             }
         }
+        String cmd = sb.toString();
         writer.println(cmd);
         System.out.printf("[send -> %s] %s\n", user, cmd);
     }
@@ -47,11 +52,34 @@ public class UserThread extends Thread {
                     case "/login":
                         handleLogin(args);
                         break;
+                    case "/quit":
+                        return;
                     case "/friend_req":
                         handleFriendReq(args);
                         break;
                     case "/friend_res":
                         handleFriendRes(args);
+                        break;
+                    case "/friend_del":
+                        handleFriendDel(args);
+                        break;
+                    case "/create_room":
+                        server.roomService.handleCreateRoom(this, args);
+                        break;
+                    case "/invite":
+                        server.roomService.handleInvite(this, args);
+                        break;
+                    case "/leave":
+                        server.roomService.handleLeave(this, args);
+                        break;
+                    case "/chat":
+                        server.roomService.handleChat(this, args);
+                        break;
+                    case "/history_req":
+                        server.roomService.handleHistoryReq(this, args);
+                        break;
+                    case "/read":
+                        server.roomService.handleRead(this, args);
                         break;
                 }
             }
@@ -98,6 +126,7 @@ public class UserThread extends Thread {
         for (User requester : user.friendRequests) {
             send("/friend_notify", requester.id, requester.name);
         }
+        server.roomService.onLogin(user);
     }
 
     void handleFriendReq(String[] args) {
@@ -134,10 +163,26 @@ public class UserThread extends Thread {
         }
     }
 
+    void handleFriendDel(String[] args) {
+        if (user == null) {
+            return;
+        }
+        User target = server.users.get(args[1]);
+        if (target == null || !user.friends.remove(target)) {
+            send("/error", "/friend_del", "친구 목록에 없는 아이디");
+            return;
+        }
+        target.friends.remove(user);
+        send("/ok", "/friend_del");
+        server.sendFriendList(user);
+        server.sendFriendList(target);
+    }
+
     void logout() {
         if (user != null) {
-            server.onlineUsers.remove(user.id);
+            server.onlineUsers.remove(user.id, this);
             System.out.printf("%s 로그아웃. 현재 접속자 수: %d\n", user, server.onlineUsers.size());
+            user = null;
         }
         try {
             socket.close();

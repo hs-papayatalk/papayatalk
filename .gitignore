@@ -1,0 +1,11 @@
+# Eclipse
+/bin/
+/out/
+*.class
+.project
+.classpath
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db

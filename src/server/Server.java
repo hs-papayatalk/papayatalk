@@ -12,6 +12,7 @@ public class Server {
     ServerSocket serverSocket;
     ConcurrentHashMap<String, User> users = new ConcurrentHashMap<>();
     ConcurrentHashMap<String, UserThread> onlineUsers = new ConcurrentHashMap<>();
+    RoomService roomService = new RoomService(this);
 
     public static void main(String[] args) throws IOException {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : DEFAULT_PORT;
