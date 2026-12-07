@@ -1,0 +1,35 @@
+package server;
+
+import java.util.LinkedHashSet;
+
+// 채팅방 하나의 정보(방번호, 제목, 참여자 목록)를 담아두는 클래스
+public class ChatRoom {
+    final String roomId;
+    String title;
+    // 들어온 순서를 유지하고 같은 사람이 중복으로 들어가지 않게 LinkedHashSet 사용
+    final LinkedHashSet<User> members = new LinkedHashSet<>();
+
+    ChatRoom(String roomId, String title) {
+        this.roomId = roomId;
+        this.title = title;
+    }
+
+    // 해당 사용자가 이 채팅방에 속해 있는지 확인
+    boolean hasMember(User user) {
+        return members.contains(user);
+    }
+
+    // /room_info로 보낼 참여자 목록을 "아이디:닉네임,아이디:닉네임" 문자열로 만들어 반환
+    String toMemberListString() {
+        StringBuilder sb = new StringBuilder();
+
+        for (User member : members) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(member.id).append(':').append(member.name);
+        }
+
+        return sb.toString();
+    }
+}
