@@ -7,6 +7,7 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
@@ -18,6 +19,8 @@ public class Client {
     Socket socket;
     BufferedReader reader;
     PrintWriter writer;
+    String id;
+    String pendingLoginId;
     String name;
 
     volatile boolean connected;
@@ -27,6 +30,8 @@ public class Client {
     SignupDialog signupDialog;
     MainFrame mainFrame;
     UserSearchDialog userSearchDialog;
+    CreateRoomDialog createRoomDialog;
+    LinkedHashMap<String, RoomItem> rooms = new LinkedHashMap<>();
 
     public static void main(String[] args) throws IOException {
         String host = args.length > 0 ? args[0] : DEFAULT_HOST;
@@ -80,6 +85,11 @@ public class Client {
             }
 
             cmd.append(value);
+        }
+
+        // 로그인 요청 보낼 때 입력한 아이디를 기억해 두었다가 성공 시 저장
+        if (args.length >= 2 && "/login".equals(args[0])) {
+            pendingLoginId = String.valueOf(args[1]);
         }
 
         writer.println(cmd.toString());
@@ -154,6 +164,9 @@ public class Client {
                                     "서버 연결이 끊겼습니다.");
                             userSearchDialog.dispose();
                         }
+                        if (createRoomDialog != null) {
+                            createRoomDialog.dispose();
+                        }
 
                         JOptionPane.showMessageDialog(
                                 null,
@@ -178,6 +191,10 @@ public class Client {
                             && userSearchDialog != null) {
                         userSearchDialog.showError(args[2]);
                     } else {
+                        if (args[1].equals("/create_room")
+                                && createRoomDialog != null) {
+                            createRoomDialog.onCreateFailed();
+                        }
                         JOptionPane.showMessageDialog(null, args[2]);
                     }
                 }
@@ -200,6 +217,12 @@ public class Client {
                 if (args.length == 3
                         && userSearchDialog != null) {
                     userSearchDialog.showResult(args[1], args[2]);
+                }
+                break;
+
+            case "/room_info":
+                if (mainFrame != null && args.length == 4) {
+                    handleRoomInfo(args);
                 }
                 break;
 
@@ -228,6 +251,7 @@ public class Client {
                     return;
                 }
 
+                id = pendingLoginId;
                 name = args[2];
                 loginFrame.dispose();
                 mainFrame = new MainFrame(this);
@@ -250,6 +274,15 @@ public class Client {
                 JOptionPane.showMessageDialog(
                         mainFrame,
                         "친구를 삭제했습니다.");
+                break;
+
+            case "/create_room":
+                if (createRoomDialog != null) {
+                    createRoomDialog.onCreateSuccess();
+                }
+                if (mainFrame != null) {
+                    mainFrame.showRoomTab();
+                }
                 break;
         }
     }
@@ -289,5 +322,45 @@ public class Client {
         }
 
         userSearchDialog.open(initialId);
+    }
+
+    // 서버에서 방 정보(/room_info)를 받으면 목록을 갱신하고 화면에 반영
+    void handleRoomInfo(String[] args) {
+        String roomId = args[1];
+        String title = args[2];
+        String memberList = args[3];
+
+        RoomItem room = rooms.get(roomId);
+        if (room == null) {
+            room = new RoomItem(roomId, title, memberList);
+            rooms.put(roomId, room);
+        } else {
+            room.update(title, memberList);
+        }
+
+        mainFrame.refreshRoomList(rooms);
+    }
+
+    // [방 만들기] 버튼을 눌렀을 때 채팅방 만들기 창 열기
+    void openCreateRoom() {
+        if (!connected) {
+            JOptionPane.showMessageDialog(
+                    mainFrame,
+                    "서버와 연결되어 있지 않습니다.");
+            return;
+        }
+
+        if (mainFrame == null || mainFrame.friendIds.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    mainFrame,
+                    "초대할 친구가 없습니다. 먼저 친구를 추가해 주세요.");
+            return;
+        }
+
+        if (createRoomDialog == null) {
+            createRoomDialog = new CreateRoomDialog(this, mainFrame);
+        }
+
+        createRoomDialog.open(mainFrame.friendIds, mainFrame.friendModel);
     }
 }

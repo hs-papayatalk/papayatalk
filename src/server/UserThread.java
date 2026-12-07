@@ -19,7 +19,7 @@ public class UserThread extends Thread {
         this.server = server;
         this.socket = socket;
 
-        // OS별 기본 인코딩 차이(Windows MS949 / Mac UTF-8)로 인한 한글 깨짐 방지
+        // OS별 기본 인코딩 차이 인한 한글 깨짐 방지
         reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
 
         writer = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
@@ -99,6 +99,10 @@ public class UserThread extends Thread {
 
             case "/friend_del":
                 handleFriendDel(args);
+                break;
+
+            case "/create_room":
+                server.roomService.handleCreateRoom(this, args);
                 break;
 
             default:
@@ -204,6 +208,9 @@ public class UserThread extends Thread {
         for (User requester : user.friendRequests) {
             send("/friend_notify",requester.id, requester.name);
         }
+
+        // 로그인할 때 들어가 있던 채팅방 목록도 함께 전송
+        server.roomService.sendUserRooms(user);
     }
 
     void handleUserSearch(String[] args) {
