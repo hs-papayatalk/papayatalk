@@ -8,6 +8,7 @@ public class RoomItem {
     String title;
     final ArrayList<String> memberIds = new ArrayList<>();
     final ArrayList<String> memberNames = new ArrayList<>();
+    String lastMessage = "";
 
     RoomItem(String roomId, String title, String memberListStr) {
         this.roomId = roomId;
@@ -37,7 +38,14 @@ public class RoomItem {
 
     // 메인 화면 채팅방 목록에 보여줄 한 줄 문자열
     String toListText() {
-        return title + " (" + memberIds.size() + "명)";
+        String base = title + " (" + memberIds.size() + "명)";
+        if (lastMessage == null || lastMessage.isEmpty()) {
+            return base;
+        }
+        String preview = lastMessage.length() > 16
+                ? lastMessage.substring(0, 16) + "..."
+                : lastMessage;
+        return base + " - " + preview;
     }
 
     // 참여자 닉네임을 쉼표로 이어서 반환

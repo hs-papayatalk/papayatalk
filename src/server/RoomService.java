@@ -1,11 +1,15 @@
 package server;
 
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 
 // 채팅방 만들기(/create_room), 방 정보 전달(/room_info), 로그인 시 방 목록 복원을 처리하는 클래스
 // UserThread.run()의 synchronized(server) 안에서 호출되므로 여러 스레드가 동시에 건드려도 안전함
 public class RoomService {
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+
     final Server server;
     // 만들어진 순서대로 채팅방을 담아두고 방번호로 바로 찾기 위한 맵
     final LinkedHashMap<String, ChatRoom> rooms = new LinkedHashMap<>();
@@ -76,6 +80,143 @@ public class RoomService {
 
         System.out.printf("채팅방 생성 (방번호: %s, 제목: %s, 인원: %d)%n",
                 roomId, title, room.members.size());
+    }
+
+    // 17번 프로토콜: /chat\t방번호\t유형\t데이터
+    void handleChat(UserThread sender, String[] args) {
+        if (args.length != 4) {
+            sender.send("/error", "/chat", "메시지 형식이 올바르지 않습니다.");
+            return;
+        }
+
+        String roomId = args[1];
+        String type = args[2];
+        String data = args[3];
+
+        ChatRoom room = rooms.get(roomId);
+        if (room == null || !room.hasMember(sender.user)) {
+            sender.send("/error", "/chat", "참여 중인 채팅방이 아닙니다.");
+            return;
+        }
+
+        // 추후 emoji, img 유형을 이 분기에 바로 추가할 수 있게 구성
+        switch (type) {
+            case "text":
+                if (data.trim().isEmpty()) {
+                    sender.send("/error", "/chat", "메시지를 입력해 주세요.");
+                    return;
+                }
+                break;
+
+            default:
+                sender.send("/error", "/chat", "지원하지 않는 메시지 유형입니다: " + type);
+                return;
+        }
+
+        String time = LocalTime.now().format(TIME_FORMAT);
+        ChatMessage msg = room.addMessage(type, sender.user.id, sender.user.name, time, data);
+
+        sendChatRecv(room, msg);
+
+        // TODO: 텍스트 메시지 전송 직후 금칙어 미니게임 검사 연결 위치
+    }
+
+    // 15번 프로토콜: /invite\t방번호\t초대아이디
+    void handleInvite(UserThread sender, String[] args) {
+        if (args.length != 3) {
+            sender.send("/error", "/invite", "메시지 형식이 올바르지 않습니다.");
+            return;
+        }
+
+        String roomId = args[1];
+        String targetId = args[2].trim();
+
+        ChatRoom room = rooms.get(roomId);
+        if (room == null || !room.hasMember(sender.user)) {
+            sender.send("/error", "/invite", "참여 중인 채팅방이 아닙니다.");
+            return;
+        }
+
+        if (targetId.isEmpty()) {
+            sender.send("/error", "/invite", "초대할 아이디를 선택해 주세요.");
+            return;
+        }
+
+        User target = server.users.get(targetId);
+        if (target == null) {
+            sender.send("/error", "/invite", "존재하지 않는 아이디입니다: " + targetId);
+            return;
+        }
+
+        if (!sender.user.friends.contains(target)) {
+            sender.send("/error", "/invite", "친구 목록에 있는 사용자만 초대할 수 있습니다.");
+            return;
+        }
+
+        if (room.hasMember(target)) {
+            sender.send("/error", "/invite", "이미 채팅방에 참여 중인 사용자입니다.");
+            return;
+        }
+
+        room.members.add(target);
+
+        // 새로 들어온 사람을 포함해 방 참여자 모두에게 방 정보 갱신 + 입장 안내 전송
+        sendRoomInfo(room);
+        sendSystemMessage(room, sender.user.name + "님이 " + target.name + "님을 초대했습니다.");
+        sender.send("/ok", "/invite", roomId, target.id);
+
+        System.out.printf("채팅방 초대 (방번호: %s, 초대자: %s, 대상: %s)%n",
+                roomId, sender.user.id, target.id);
+    }
+
+    // 16번 프로토콜: /leave\t방번호 (채팅방 영구 퇴장)
+    void handleLeave(UserThread sender, String[] args) {
+        if (args.length != 2) {
+            sender.send("/error", "/leave", "메시지 형식이 올바르지 않습니다.");
+            return;
+        }
+
+        String roomId = args[1];
+        ChatRoom room = rooms.get(roomId);
+        if (room == null || !room.hasMember(sender.user)) {
+            sender.send("/error", "/leave", "참여 중인 채팅방이 아닙니다.");
+            return;
+        }
+
+        room.members.remove(sender.user);
+        sender.send("/ok", "/leave", roomId);
+
+        // 마지막 참여자까지 나가면 빈 채팅방 정리, 남은 사람이 있으면 방 정보와 퇴장 안내 전송
+        if (room.members.isEmpty()) {
+            rooms.remove(roomId);
+            System.out.printf("채팅방 삭제 (방번호: %s, 남은 인원 없음)%n", roomId);
+        } else {
+            sendRoomInfo(room);
+            sendSystemMessage(room, sender.user.name + "님이 채팅방을 나갔습니다.");
+            System.out.printf("채팅방 퇴장 (방번호: %s, 퇴장자: %s, 남은 인원: %d)%n",
+                    roomId, sender.user.id, room.members.size());
+        }
+    }
+
+    // 입장·퇴장 같은 시스템 안내 메시지를 방 기록에 남기고 참여자 모두에게 전송
+    void sendSystemMessage(ChatRoom room, String text) {
+        String time = LocalTime.now().format(TIME_FORMAT);
+        ChatMessage msg = room.addMessage("sys", "system", "", time, text);
+        sendChatRecv(room, msg);
+    }
+
+    // 18번 프로토콜: /chat_recv\t방번호\t유형\t메시지ID\t발신자\t전송시각\t안읽은수\t데이터
+    void sendChatRecv(ChatRoom room, ChatMessage msg) {
+        int unread = msg.getUnreadCount(room.members);
+        broadcast(room,
+                "/chat_recv",
+                room.roomId,
+                msg.type,
+                msg.msgId,
+                msg.toSenderField(),
+                msg.timestamp,
+                unread,
+                msg.data);
     }
 
     // 14번 프로토콜: /room_info\t방번호\t방제목\t참여자목록 을 방 참여자 모두에게 전송
