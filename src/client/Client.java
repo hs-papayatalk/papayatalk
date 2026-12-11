@@ -7,6 +7,8 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 
 import javax.swing.JOptionPane;
@@ -31,7 +33,9 @@ public class Client {
     MainFrame mainFrame;
     UserSearchDialog userSearchDialog;
     CreateRoomDialog createRoomDialog;
+    InviteDialog inviteDialog;
     LinkedHashMap<String, RoomItem> rooms = new LinkedHashMap<>();
+    HashMap<String, ChatRoomFrame> openRooms = new HashMap<>();
 
     public static void main(String[] args) throws IOException {
         String host = args.length > 0 ? args[0] : DEFAULT_HOST;
@@ -119,6 +123,7 @@ public class Client {
             return;
         }
         closing = true;
+        closeAllChatRooms();
         if (connected) {
             send("/quit");
         }
@@ -167,6 +172,10 @@ public class Client {
                         if (createRoomDialog != null) {
                             createRoomDialog.dispose();
                         }
+                        if (inviteDialog != null) {
+                            inviteDialog.dispose();
+                        }
+                        closeAllChatRooms();
 
                         JOptionPane.showMessageDialog(
                                 null,
@@ -194,6 +203,9 @@ public class Client {
                         if (args[1].equals("/create_room")
                                 && createRoomDialog != null) {
                             createRoomDialog.onCreateFailed();
+                        } else if (args[1].equals("/invite")
+                                && inviteDialog != null) {
+                            inviteDialog.onInviteFailed();
                         }
                         JOptionPane.showMessageDialog(null, args[2]);
                     }
@@ -223,6 +235,12 @@ public class Client {
             case "/room_info":
                 if (mainFrame != null && args.length == 4) {
                     handleRoomInfo(args);
+                }
+                break;
+
+            case "/chat_recv":
+                if (mainFrame != null && args.length == 8) {
+                    handleChatRecv(args);
                 }
                 break;
 
@@ -284,6 +302,18 @@ public class Client {
                     mainFrame.showRoomTab();
                 }
                 break;
+
+            case "/invite":
+                if (inviteDialog != null) {
+                    inviteDialog.onInviteSuccess();
+                }
+                break;
+
+            case "/leave":
+                if (args.length >= 3) {
+                    handleLeaveOk(args[2]);
+                }
+                break;
         }
     }
 
@@ -339,6 +369,141 @@ public class Client {
         }
 
         mainFrame.refreshRoomList(rooms);
+
+        // 이미 열려 있는 채팅방이면 상단 제목·참여자 표시도 함께 갱신
+        ChatRoomFrame openFrame = openRooms.get(roomId);
+        if (openFrame != null) {
+            openFrame.updateRoomInfo(room);
+        }
+    }
+
+    // 서버에서 채팅 메시지(/chat_recv)를 받으면 목록 미리보기와 열린 채팅창을 갱신
+    void handleChatRecv(String[] args) {
+        String roomId = args[1];
+        String type = args[2];
+        int msgId;
+        int unreadCount;
+
+        try {
+            msgId = Integer.parseInt(args[3]);
+            unreadCount = Integer.parseInt(args[6]);
+        } catch (NumberFormatException e) {
+            return;
+        }
+
+        String senderField = args[4];
+        String timestamp = args[5];
+        String data = args[7];
+
+        // 발신자 문자열("아이디:닉네임" 또는 "system")을 아이디와 닉네임으로 분리
+        String senderId = senderField;
+        String senderName = senderField;
+        int sep = senderField.indexOf(':');
+        if (sep > 0) {
+            senderId = senderField.substring(0, sep);
+            senderName = senderField.substring(sep + 1);
+        }
+
+        RoomItem room = rooms.get(roomId);
+        if (room != null) {
+            room.lastMessage = data;
+            mainFrame.refreshRoomList(rooms);
+        }
+
+        ChatRoomFrame frame = openRooms.get(roomId);
+        if (frame != null) {
+            frame.addMessage(type, msgId, senderId, senderName, timestamp, unreadCount, data);
+        }
+    }
+
+    // 선택한 채팅방 창을 열거나, 이미 열려 있으면 앞으로 가져오기
+    void openChatRoom(String roomId) {
+        RoomItem room = rooms.get(roomId);
+        if (room == null) {
+            return;
+        }
+
+        ChatRoomFrame existing = openRooms.get(roomId);
+        if (existing != null) {
+            existing.toFront();
+            existing.requestFocus();
+            return;
+        }
+
+        ChatRoomFrame frame = new ChatRoomFrame(this, room);
+        openRooms.put(roomId, frame);
+        frame.setVisible(true);
+    }
+
+    // 채팅창의 [초대] 버튼 클릭 시 아직 방에 없는 친구만 추려서 초대 창 열기
+    void openInviteDialog(String roomId) {
+        if (!connected) {
+            JOptionPane.showMessageDialog(
+                    mainFrame,
+                    "서버와 연결되어 있지 않습니다.");
+            return;
+        }
+
+        RoomItem room = rooms.get(roomId);
+        if (room == null || mainFrame == null) {
+            return;
+        }
+
+        ArrayList<String> invitableIds = new ArrayList<>();
+        ArrayList<String> invitableLabels = new ArrayList<>();
+        int count = Math.min(mainFrame.friendIds.size(), mainFrame.friendModel.getSize());
+        for (int i = 0; i < count; i++) {
+            String friendId = mainFrame.friendIds.get(i);
+            if (!room.memberIds.contains(friendId)) {
+                invitableIds.add(friendId);
+                invitableLabels.add(mainFrame.friendModel.getElementAt(i));
+            }
+        }
+
+        ChatRoomFrame anchor = openRooms.get(roomId);
+        if (invitableIds.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    anchor != null ? anchor : mainFrame,
+                    "초대할 수 있는 친구가 없습니다.");
+            return;
+        }
+
+        if (inviteDialog == null) {
+            inviteDialog = new InviteDialog(this, mainFrame);
+        }
+
+        inviteDialog.open(roomId, invitableIds, invitableLabels, anchor != null ? anchor : mainFrame);
+    }
+
+    // /ok /leave 수신 시 해당 채팅창을 닫고 내 채팅방 목록에서 영구 제거
+    void handleLeaveOk(String roomId) {
+        ChatRoomFrame frame = openRooms.remove(roomId);
+        if (frame != null) {
+            frame.dispose();
+        }
+
+        if (inviteDialog != null && inviteDialog.isForRoom(roomId)) {
+            inviteDialog.setVisible(false);
+        }
+
+        rooms.remove(roomId);
+        if (mainFrame != null) {
+            mainFrame.refreshRoomList(rooms);
+        }
+    }
+
+    // 채팅창의 X 버튼을 눌러 화면을 닫았을 때 열린 창 목록에서만 제거
+    void onChatRoomClosed(String roomId) {
+        openRooms.remove(roomId);
+    }
+
+    // 프로그램 종료 또는 연결 끊김 시 열려 있는 모든 채팅창 닫기
+    void closeAllChatRooms() {
+        ArrayList<ChatRoomFrame> frames = new ArrayList<>(openRooms.values());
+        openRooms.clear();
+        for (ChatRoomFrame frame : frames) {
+            frame.dispose();
+        }
     }
 
     // [방 만들기] 버튼을 눌렀을 때 채팅방 만들기 창 열기

@@ -117,7 +117,7 @@ public class MainFrame extends JFrame {
         roomScroll.setBounds(14, 42, 244, 308);
         roomPanel.add(roomScroll);
 
-        JButton openRoomBtn = new JButton("방 정보 보기");
+        JButton openRoomBtn = new JButton("채팅방 열기");
         openRoomBtn.setBounds(14, 360, 244, 30);
         roomPanel.add(openRoomBtn);
 
@@ -180,14 +180,14 @@ public class MainFrame extends JFrame {
         });
 
         openRoomBtn.addActionListener(e -> {
-            showSelectedRoomInfo(client);
+            openSelectedRoom(client);
         });
 
         roomList.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2) {
-                    showSelectedRoomInfo(client);
+                    openSelectedRoom(client);
                 }
             }
         });
@@ -224,27 +224,16 @@ public class MainFrame extends JFrame {
         tabs.setSelectedIndex(1);
     }
 
-    // 선택한 채팅방의 번호·제목·참여자를 팝업으로 확인 (추후 채팅창 열기로 연결)
-    private void showSelectedRoomInfo(Client client) {
+    // 선택한 채팅방 창 열기
+    private void openSelectedRoom(Client client) {
         int idx = roomList.getSelectedIndex();
         if (idx < 0 || idx >= roomIds.size()) {
             JOptionPane.showMessageDialog(
                     this,
-                    "확인할 채팅방을 선택해 주세요.");
+                    "열 채팅방을 선택해 주세요.");
             return;
         }
 
-        RoomItem room = client.rooms.get(roomIds.get(idx));
-        if (room == null) {
-            return;
-        }
-
-        JOptionPane.showMessageDialog(
-                this,
-                "방 번호: " + room.roomId
-                        + "\n방 제목: " + room.title
-                        + "\n참여자 (" + room.memberIds.size() + "명): " + room.getMemberSummary(),
-                "채팅방 정보",
-                JOptionPane.INFORMATION_MESSAGE);
+        client.openChatRoom(roomIds.get(idx));
     }
 }

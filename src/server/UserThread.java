@@ -105,6 +105,18 @@ public class UserThread extends Thread {
                 server.roomService.handleCreateRoom(this, args);
                 break;
 
+            case "/chat":
+                server.roomService.handleChat(this, args);
+                break;
+
+            case "/invite":
+                server.roomService.handleInvite(this, args);
+                break;
+
+            case "/leave":
+                server.roomService.handleLeave(this, args);
+                break;
+
             default:
                 send("/error", command, "알 수 없는 명령어입니다.");
         }
