@@ -1,7 +1,7 @@
 # 파파야톡 (PapayaTalk)
 
 한성대학교 컴퓨터공학부 네트워크프로그래밍 6조 팀 프로젝트입니다.  
-별도 외부 라이브러리 없이 순수 Java(`Socket`, `Swing`)로 구현한 실시간 채팅 메신저입니다.
+별도 외부 라이브러리 없이 Java `Socket`과 Swing을 사용해 구현한 실시간 채팅 메신저입니다.
 
 - **상세 프로토콜 명세:** [docs/PROTOCOL.md](docs/PROTOCOL.md)
 
@@ -9,49 +9,76 @@
 
 ## 구현 현황
 
-- **완료 (프로토콜 1~18번 기반)**
-  - 회원가입(`/signup`), 로그인(`/login`), 정상 종료(`/quit`), 공통 응답(`/ok`, `/error`)
-  - 회원·친구 관계 파일 저장 및 복구(`data/papaya-users.txt`)
-  - 아이디 검색(`/user_search`), 친구 요청·수락·거절·삭제(`/friend_*`)
-  - 채팅방 개설(`/create_room`), 참여자 실시간 방 목록 반영(`/room_info`), 재로그인 시 방 복원
-  - 채팅창 텍스트 대화 송수신(`/chat` text, `/chat_recv`), 친구 초대(`/invite`), 영구 퇴장(`/leave`) 및 입장·퇴장 안내(`sys`)
-- **예정 (이모티콘·이미지 및 프로토콜 19~26번)**
-  - 이모티콘(`emoji`)·이미지(`img`) 송수신
-  - 메시지 읽음 표시(`/read`, `/read_update`) 및 과거 대화 불러오기(`/history_req`, `/history_res`)
-  - 채팅방 금칙어 미니게임(`/game_*`)
+### 완료
+
+**회원 및 친구 관리**
+- 회원가입 및 로그인 (`/signup`, `/login`)
+- 회원 정보 및 친구 관계 저장·복구
+- 아이디 검색 및 친구 요청·수락·거절·삭제 (`/user_search`, `/friend_*`)
+
+**채팅방 및 메시지**
+- 친구를 선택해 채팅방 생성 (`/create_room`)
+- 참여자에게 채팅방 정보 실시간 반영 (`/room_info`)
+- 로그인 후 기존 채팅방 목록 복원
+- 텍스트 메시지 송수신 (`/chat`, `/chat_recv`)
+- 친구 초대 (`/invite`), 채팅방 영구 퇴장 (`/leave`)
+- 입장·퇴장 시스템 메시지 (`sys`)
+
+**금칙어 미니게임**
+- 채팅방에서 게임 제한 시간 설정 및 시작 (`/game_start`)
+- 참여자별 금칙어 제출 (`/game_word`)
+- 게임 준비·시작 및 금칙어 사용 경고 알림 (`/game_event`)
+- 게임 종료 후 벌점 순위 및 결과 표시 (`/game_result`)
+- 게임 중 퇴장·접속 종료 참여자 처리
+
+### 예정
+
+**미디어 및 대화 관리**
+- 이모티콘 및 이미지 메시지 송수신
+- 메시지 읽음 표시
+- 이전 대화 불러오기
+
+> 현재 채팅 메시지 유형은 텍스트(`text`)만 처리합니다. 이모티콘·이미지 버튼은 아직 비활성화되어 있습니다.
 
 ---
 
 ## 프로젝트 구조 (`src/`)
 
 ### `src/server/`
+
 | 파일 | 역할 |
 | :--- | :--- |
-| `Server.java` | 서버 소켓 시작, 회원·접속자 맵 관리, 데이터 저장/복구 호출 |
+| `Server.java` | 서버 소켓 시작, 회원·접속자 관리, 데이터 저장·복구 및 `MiniGameService` 생성 |
 | `User.java` | 회원 1명의 정보(아이디, 비밀번호, 닉네임, 친구 목록, 받은 요청) |
-| `UserStore.java` | 회원·친구·요청 데이터를 `data/papaya-users.txt`에 저장 및 불러오기 |
-| `UserThread.java` | 클라이언트 연결 1개당 스레드, 수신 명령어 파싱 및 기능별 분기 |
-| `ChatRoom.java` | 채팅방 1개의 정보(방 번호, 제목, 참여자 목록, 메시지 목록) |
-| `ChatMessage.java` | 채팅 메시지 1개의 정보(번호, 유형, 발신자, 시각, 내용, 읽은 사람 목록) |
-| `RoomService.java` | 채팅방 만들기, 텍스트 채팅, 초대·퇴장, 로그인 시 방 복원 처리 |
+| `UserStore.java` | 회원·친구·요청 데이터를 `data/papaya-users.txt`에 저장하고 불러오기 |
+| `UserThread.java` | 클라이언트 연결별 스레드, 수신 명령어 파싱 및 기능별 요청 분기 |
+| `ChatRoom.java` | 채팅방 정보(방 번호, 제목, 참여자 목록, 메시지 목록) |
+| `ChatMessage.java` | 메시지 정보(번호, 유형, 발신자, 시각, 내용, 읽은 사람 목록) |
+| `RoomService.java` | 채팅방 생성·정보 전달, 텍스트 채팅, 친구 초대·퇴장 및 금칙어 검사 연결 |
+| `MiniGame.java` | 채팅방별 게임 제한 시간, 참여자, 금칙어, 벌점 및 타이머 상태 보관 |
+| `MiniGameService.java` | 금칙어 게임 시작·진행·판정·벌점 집계·결과 전송 처리 |
 
 ### `src/client/`
+
 | 파일 | 역할 |
 | :--- | :--- |
-| `Client.java` | 서버 소켓 연결, 송수신 스레드, 서버 응답에 따른 화면 갱신 |
+| `Client.java` | 서버 소켓 연결, 송수신 스레드 및 서버 응답에 따른 화면 갱신 |
 | `LoginFrame.java` | 로그인 화면 |
 | `SignupDialog.java` | 회원가입 팝업 창 |
-| `MainFrame.java` | 메인 화면 (`친구` / `채팅방` 탭 구성) |
+| `MainFrame.java` | 메인 화면(친구 / 채팅방 탭 구성) |
 | `UserSearchDialog.java` | 아이디로 친구 검색 및 친구 요청 팝업 창 |
-| `RoomItem.java` | 클라이언트 측 채팅방 1개 정보 보관 및 목록 표시 문자열 생성 |
-| `CreateRoomDialog.java` | 방 제목 입력 및 친구 다중 선택 채팅방 만들기 팝업 창 |
-| `ChatRoomFrame.java` | 채팅방 대화 창 (메시지 표시, 텍스트 전송, 초대·나가기 등) |
+| `RoomItem.java` | 클라이언트 측 채팅방 정보 보관 및 목록 표시 문자열 생성 |
+| `CreateRoomDialog.java` | 방 제목 입력 및 친구 다중 선택 채팅방 생성 팝업 창 |
+| `ChatRoomFrame.java` | 채팅방 대화 창, 메시지 표시·전송, 초대·나가기 및 미니게임 UI |
 | `InviteDialog.java` | 채팅방에 아직 없는 친구를 골라 초대하는 팝업 창 |
+| `MiniGameController.java` | 게임 이벤트 및 결과 처리, 금칙어 입력창과 게임 안내 팝업 관리 |
 
 ---
 
+
+
 ## 팀 작업 약속
 
-1. **프로토콜 규칙 통일:** [docs/PROTOCOL.md](docs/PROTOCOL.md)를 기준으로 `UTF-8`, 탭(`\t`) 구분, 소문자 명령어·값을 유지합니다.
-2. **새 파일 분리 & 공통 파일 최소 수정:** 새 기능은 가능하면 별도 클래스로 만들고, `Server`·`UserThread`·`Client`·`MainFrame` 같은 공통 파일은 필요한 연결 코드만 최소한으로 추가합니다.
-4. **스레드 안전:** 클라이언트에서 서버 메시지를 받아 Swing 화면을 바꿀 때는 `SwingUtilities.invokeLater(...)` 안에서 처리합니다.
+1. **프로토콜 규칙 통일:** [docs/PROTOCOL.md](docs/PROTOCOL.md)를 기준으로 UTF-8 인코딩, 한 줄 한 메시지, 탭(`\t`) 구분을 유지합니다.
+2. **새 파일 분리 및 공통 파일 최소 수정:** 새 기능은 가능하면 별도 클래스로 구현하고, `Server`, `UserThread`, `Client`, `RoomService` 등 공통 파일은 필요한 연결 코드만 추가합니다.
+3. **스레드 안전:** 서버 메시지를 수신한 뒤 Swing 화면을 변경할 때는 `SwingUtilities.invokeLater(...)`를 사용해 이벤트 디스패치 스레드(EDT)에서 처리합니다.

@@ -12,6 +12,8 @@ public class ChatRoom {
     // 방에 쌓인 메시지 목록과 다음에 붙일 메시지 번호
     final ArrayList<ChatMessage> messages = new ArrayList<>();
     int nextMsgId = 1;
+    // 현재 방에서 진행 중인 금칙어 게임 (없으면 null)
+    MiniGame miniGame;
 
     ChatRoom(String roomId, String title) {
         this.roomId = roomId;

@@ -36,6 +36,7 @@ public class Client {
     InviteDialog inviteDialog;
     LinkedHashMap<String, RoomItem> rooms = new LinkedHashMap<>();
     HashMap<String, ChatRoomFrame> openRooms = new HashMap<>();
+    final MiniGameController miniGameController = new MiniGameController(this);
 
     public static void main(String[] args) throws IOException {
         String host = args.length > 0 ? args[0] : DEFAULT_HOST;
@@ -244,6 +245,14 @@ public class Client {
                 }
                 break;
 
+            case "/game_event":
+                miniGameController.handleGameEvent(args);
+                break;
+
+            case "/game_result":
+                miniGameController.handleGameResult(args);
+                break;
+
             default:
                 System.out.println(
                         "처리하지 않은 명령어: " + args[0]);
@@ -432,6 +441,9 @@ public class Client {
 
         ChatRoomFrame frame = new ChatRoomFrame(this, room);
         openRooms.put(roomId, frame);
+        if (miniGameController.isActive(roomId)) {
+            frame.setGameActive();
+        }
         frame.setVisible(true);
     }
 
