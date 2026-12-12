@@ -22,6 +22,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 
 // 채팅방 1개를 화면에 띄워 대화를 주고받는 창
 public class ChatRoomFrame extends JFrame {
@@ -34,6 +35,9 @@ public class ChatRoomFrame extends JFrame {
 
     private final JLabel titleLabel = new JLabel();
     private final JLabel membersLabel = new JLabel();
+    private final JLabel gameStatusLabel = new JLabel(" ");
+    private Timer gameTimer;
+    private int gameRemainingSeconds;
 
     // 추후 초대·나가기(2단계)와 게임·이모티콘·이미지(팀원 분담)를 바로 연결할 버튼 자리
     final JButton inviteBtn = new JButton("초대");
@@ -63,6 +67,9 @@ public class ChatRoomFrame extends JFrame {
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent e) {
+                if (gameTimer != null) {
+                    gameTimer.stop();
+                }
                 client.onChatRoomClosed(roomId);
             }
         });
@@ -80,10 +87,12 @@ public class ChatRoomFrame extends JFrame {
         membersLabel.setForeground(Color.DARK_GRAY);
         infoPanel.add(titleLabel);
         infoPanel.add(membersLabel);
+        gameStatusLabel.setFont(gameStatusLabel.getFont().deriveFont(10f));
+        gameStatusLabel.setForeground(new Color(70, 100, 140));
+        infoPanel.add(gameStatusLabel);
         topPanel.add(infoPanel, BorderLayout.CENTER);
 
         JPanel topBtnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
-        gameBtn.setEnabled(false);
         topBtnPanel.add(inviteBtn);
         topBtnPanel.add(leaveBtn);
         topBtnPanel.add(gameBtn);
@@ -124,9 +133,105 @@ public class ChatRoomFrame extends JFrame {
 
         inviteBtn.addActionListener(e -> client.openInviteDialog(roomId));
         leaveBtn.addActionListener(e -> confirmLeaveRoom());
+        gameBtn.addActionListener(e -> startMiniGame());
 
         updateRoomInfo(room);
     }
+
+    // [게임] 버튼을 누르면 제한 시간을 입력해 서버에 게임 시작 요청
+    private void startMiniGame() {
+        String value = JOptionPane.showInputDialog(
+                this,
+                "게임 제한 시간을 초 단위로 입력하세요. (5~600초)",
+                "30");
+
+        if (value == null) {
+            return;
+        }
+
+        int seconds;
+        try {
+            seconds = Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            JOptionPane.showMessageDialog(this, "시간은 숫자로 입력해 주세요.");
+            return;
+        }
+
+        if (seconds < 5 || seconds > 600) {
+            JOptionPane.showMessageDialog(this, "제한 시간은 5초부터 600초까지 입력할 수 있습니다.");
+            return;
+        }
+
+        client.send("/game_start", roomId, seconds);
+    }
+
+    // 서버에서 READY 이벤트를 받으면 금칙어 제출 중임을 표시
+    public void showGameReady(int seconds) {
+        if (gameTimer != null) {
+            gameTimer.stop();
+        }
+
+        gameBtn.setEnabled(false);
+        gameStatusLabel.setText("금칙어 제출 중 · 제한 시간 " + seconds + "초");
+    }
+
+    // 모든 참여자가 금칙어를 제출하면 게임 타이머 시작
+    // 게임 진행 중 채팅창을 다시 열었을 때 게임 버튼을 비활성화
+    public void setGameActive() {
+        gameBtn.setEnabled(false);
+        gameStatusLabel.setText("금칙어 게임 진행 중");
+    }
+
+    public void showGameStart(int seconds, String wordList) {
+        gameBtn.setEnabled(false);
+        gameRemainingSeconds = seconds;
+        gameStatusLabel.setText("게임 진행 중 · 남은 시간: " + gameRemainingSeconds + "초");
+
+        if (gameTimer != null) {
+            gameTimer.stop();
+        }
+
+        gameTimer = new Timer(1000, e -> {
+            gameRemainingSeconds--;
+
+            if (gameRemainingSeconds <= 0) {
+                gameRemainingSeconds = 0;
+                gameTimer.stop();
+            }
+
+            gameStatusLabel.setText("게임 진행 중 · 남은 시간: "
+                    + gameRemainingSeconds + "초");
+        });
+        gameTimer.start();
+
+        JOptionPane.showMessageDialog(
+                this,
+                "금칙어 게임이 시작되었습니다!\n금칙어: " + wordList
+                        + "\n제한 시간: " + seconds + "초",
+                "게임 시작",
+                JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    // 금칙어가 채팅에 입력되면 경고 표시
+    public void showGameAlert(String message) {
+        gameStatusLabel.setText("금칙어 사용 경고!");
+        JOptionPane.showMessageDialog(
+                this, message, "금칙어 경고", JOptionPane.WARNING_MESSAGE);
+    }
+
+    // 게임 결과를 표시하고 게임 버튼 다시 활성화
+    public void showGameResult(String resultText) {
+        if (gameTimer != null) {
+            gameTimer.stop();
+        }
+
+        gameStatusLabel.setText("금칙어 게임 종료");
+        gameBtn.setEnabled(true);
+
+        JOptionPane.showMessageDialog(
+                this, resultText, "금칙어 게임 결과", JOptionPane.INFORMATION_MESSAGE);
+    }
+
 
     // [나가기] 버튼 클릭 시 확인 후 서버에 /leave(영구 퇴장) 전송
     private void confirmLeaveRoom() {

@@ -19,6 +19,7 @@ public class Server {
 
     final UserStore userStore = new UserStore(Paths.get("data", "papaya-users.txt"));
     final RoomService roomService = new RoomService(this);
+    final MiniGameService miniGameService = new MiniGameService(this);
 
     public static void main(String[] args) throws IOException {
         int port = args.length > 0? Integer.parseInt(args[0]): DEFAULT_PORT;

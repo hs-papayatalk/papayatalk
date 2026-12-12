@@ -117,8 +117,7 @@ public class RoomService {
         ChatMessage msg = room.addMessage(type, sender.user.id, sender.user.name, time, data);
 
         sendChatRecv(room, msg);
-
-        // TODO: 텍스트 메시지 전송 직후 금칙어 미니게임 검사 연결 위치
+        server.miniGameService.checkMessage(room, sender, data);
     }
 
     // 15번 프로토콜: /invite\t방번호\t초대아이디
@@ -134,6 +133,11 @@ public class RoomService {
         ChatRoom room = rooms.get(roomId);
         if (room == null || !room.hasMember(sender.user)) {
             sender.send("/error", "/invite", "참여 중인 채팅방이 아닙니다.");
+            return;
+        }
+
+        if (server.miniGameService.isActive(roomId)) {
+            sender.send("/error", "/invite", "게임 진행 중에는 친구를 초대할 수 없습니다.");
             return;
         }
 
@@ -184,6 +188,7 @@ public class RoomService {
         }
 
         room.members.remove(sender.user);
+        server.miniGameService.handlePlayerLeave(room, sender.user);
         sender.send("/ok", "/leave", roomId);
 
         // 마지막 참여자까지 나가면 빈 채팅방 정리, 남은 사람이 있으면 방 정보와 퇴장 안내 전송

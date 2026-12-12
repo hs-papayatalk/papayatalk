@@ -109,6 +109,14 @@ public class UserThread extends Thread {
                 server.roomService.handleChat(this, args);
                 break;
 
+            case "/game_start":
+                server.miniGameService.handleGameStart(this, args);
+                break;
+
+            case "/game_word":
+                server.miniGameService.handleGameWord(this, args);
+                break;
+
             case "/invite":
                 server.roomService.handleInvite(this, args);
                 break;
@@ -375,6 +383,7 @@ public class UserThread extends Thread {
         synchronized (server) {
             if (user != null) {
                 server.onlineUsers.remove(user.id, this);
+                server.miniGameService.handleUserDisconnect(user);
 
                 System.out.printf("%s 로그아웃. 현재 접속자 수: %d%n", user.id, server.onlineUsers.size());
             }
