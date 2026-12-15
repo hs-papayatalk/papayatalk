@@ -18,6 +18,7 @@ public class Server {
     ConcurrentHashMap<String, UserThread> onlineUsers =new ConcurrentHashMap<>();
 
     final UserStore userStore = new UserStore(Paths.get("data", "papaya-users.txt"));
+    final RoomStore roomStore = new RoomStore(Paths.get("data", "papaya-rooms.txt"));
     final RoomService roomService = new RoomService(this);
     final MiniGameService miniGameService = new MiniGameService(this);
 
@@ -29,12 +30,14 @@ public class Server {
 
     void start(int port) throws IOException {
         System.out.println("저장 파일 위치: " + userStore.getFilePath());
+        System.out.println("채팅 저장 파일 위치: " + roomStore.getFilePath());
 
         loadData();
 
         serverSocket = new ServerSocket(port);
 
-        System.out.printf( "서버 시작 (포트: %d, 복구한 회원 수: %d)%n",port,users.size());
+        System.out.printf("서버 시작 (포트: %d, 복구한 회원 수: %d, 복구한 채팅방 수: %d)%n",
+                port, users.size(), roomService.rooms.size());
 
         while (true) {
             Socket socket = serverSocket.accept();
@@ -60,6 +63,8 @@ public class Server {
 
         users.clear();
         users.putAll(loadedUsers);
+
+        roomService.loadRooms();
     }
 
     synchronized void saveData() throws IOException {

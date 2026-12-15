@@ -109,6 +109,14 @@ public class UserThread extends Thread {
                 server.roomService.handleChat(this, args);
                 break;
 
+            case "/read":
+                server.roomService.handleRead(this, args);
+                break;
+
+            case "/history_req":
+                server.roomService.handleHistoryReq(this, args);
+                break;
+
             case "/game_start":
                 server.miniGameService.handleGameStart(this, args);
                 break;

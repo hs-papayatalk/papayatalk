@@ -1,5 +1,6 @@
 package server;
 
+import java.io.IOException;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -73,6 +74,7 @@ public class RoomService {
         room.members.add(creator);
         room.members.addAll(invited);
         rooms.put(roomId, room);
+        saveRooms();
 
         // 접속 중인 참여자 모두에게 새 방 정보를 보내고, 방 만든 사람에게 성공 응답 전송
         sendRoomInfo(room);
@@ -115,9 +117,76 @@ public class RoomService {
 
         String time = LocalTime.now().format(TIME_FORMAT);
         ChatMessage msg = room.addMessage(type, sender.user.id, sender.user.name, time, data);
+        saveRooms();
 
         sendChatRecv(room, msg);
         server.miniGameService.checkMessage(room, sender, data);
+    }
+
+    // 19번 프로토콜: /read\t방번호\t마지막읽은메시지ID
+    // 마지막 ID 이하 메시지 중 새로 읽은 것만 방 전체에 /read_update 전송
+    void handleRead(UserThread sender, String[] args) {
+        if (args.length != 3) {
+            sender.send("/error", "/read", "메시지 형식이 올바르지 않습니다.");
+            return;
+        }
+
+        ChatRoom room = rooms.get(args[1]);
+        if (room == null || !room.hasMember(sender.user)) {
+            sender.send("/error", "/read", "참여 중인 채팅방이 아닙니다.");
+            return;
+        }
+
+        int lastMsgId;
+        try {
+            lastMsgId = Integer.parseInt(args[2]);
+        } catch (NumberFormatException e) {
+            sender.send("/error", "/read", "메시지 번호가 올바르지 않습니다.");
+            return;
+        }
+
+        boolean changed = false;
+        for (ChatMessage msg : room.messages) {
+            if (msg.msgId <= lastMsgId && !"sys".equals(msg.type)
+                    && msg.readUserIds.add(sender.user.id)) {
+                // 20번 프로토콜: /read_update\t방번호\t메시지ID\t안읽은수
+                broadcast(room, "/read_update", room.roomId, msg.msgId, msg.getUnreadCount(room.members));
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            saveRooms();
+        }
+    }
+
+    // 21번 프로토콜: /history_req\t방번호
+    // 22번 프로토콜: /history_res\t방번호\t순번/전체\t유형\t메시지ID\t발신자\t전송시각\t안읽은수\t데이터
+    void handleHistoryReq(UserThread sender, String[] args) {
+        if (args.length != 2) {
+            sender.send("/error", "/history_req", "메시지 형식이 올바르지 않습니다.");
+            return;
+        }
+
+        ChatRoom room = rooms.get(args[1]);
+        if (room == null || !room.hasMember(sender.user)) {
+            sender.send("/error", "/history_req", "참여 중인 채팅방이 아닙니다.");
+            return;
+        }
+
+        int total = room.messages.size();
+        for (int i = 0; i < total; i++) {
+            ChatMessage msg = room.messages.get(i);
+            sender.send("/history_res",
+                    room.roomId,
+                    (i + 1) + "/" + total,
+                    msg.type,
+                    msg.msgId,
+                    msg.toSenderField(),
+                    msg.timestamp,
+                    msg.getUnreadCount(room.members),
+                    msg.data);
+        }
     }
 
     // 15번 프로토콜: /invite\t방번호\t초대아이디
@@ -162,11 +231,16 @@ public class RoomService {
             return;
         }
 
+        // 초대 전 메시지는 새 참여자가 읽은 것으로 처리해 기존 안 읽은 수가 바뀌지 않게 함
+        for (ChatMessage msg : room.messages) {
+            msg.readUserIds.add(target.id);
+        }
         room.members.add(target);
 
         // 새로 들어온 사람을 포함해 방 참여자 모두에게 방 정보 갱신 + 입장 안내 전송
         sendRoomInfo(room);
         sendSystemMessage(room, sender.user.name + "님이 " + target.name + "님을 초대했습니다.");
+        saveRooms();
         sender.send("/ok", "/invite", roomId, target.id);
 
         System.out.printf("채팅방 초대 (방번호: %s, 초대자: %s, 대상: %s)%n",
@@ -196,11 +270,18 @@ public class RoomService {
             rooms.remove(roomId);
             System.out.printf("채팅방 삭제 (방번호: %s, 남은 인원 없음)%n", roomId);
         } else {
+            // 나간 사람이 안 읽었던 메시지는 안 읽은 수가 줄어드므로 남은 참여자에게 갱신
+            for (ChatMessage msg : room.messages) {
+                if (!"sys".equals(msg.type) && !msg.readUserIds.contains(sender.user.id)) {
+                    broadcast(room, "/read_update", roomId, msg.msgId, msg.getUnreadCount(room.members));
+                }
+            }
             sendRoomInfo(room);
             sendSystemMessage(room, sender.user.name + "님이 채팅방을 나갔습니다.");
             System.out.printf("채팅방 퇴장 (방번호: %s, 퇴장자: %s, 남은 인원: %d)%n",
                     roomId, sender.user.id, room.members.size());
         }
+        saveRooms();
     }
 
     // 입장·퇴장 같은 시스템 안내 메시지를 방 기록에 남기고 참여자 모두에게 전송
@@ -235,6 +316,25 @@ public class RoomService {
             if (room.hasMember(user)) {
                 server.sendTo(user, "/room_info", room.roomId, room.title, room.toMemberListString());
             }
+        }
+    }
+
+    // 서버 시작 시 저장된 채팅방·채팅 내역을 불러오고 다음 방 번호 복원
+    void loadRooms() throws IOException {
+        rooms.clear();
+        rooms.putAll(server.roomStore.load(server.users));
+
+        for (String roomId : rooms.keySet()) {
+            nextRoomId = Math.max(nextRoomId, Integer.parseInt(roomId) + 1);
+        }
+    }
+
+    // 채팅방·채팅 내역이 바뀔 때마다 파일 전체를 다시 저장
+    void saveRooms() {
+        try {
+            server.roomStore.save(rooms.values());
+        } catch (IOException e) {
+            System.err.println("채팅 내역 저장 실패: " + e.getMessage());
         }
     }
 
