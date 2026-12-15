@@ -11,7 +11,7 @@ public class ChatMessage {
     final String senderName;
     final String timestamp; // "HH:mm"
     final String data;
-    // 이 메시지를 읽은 사용자 아이디 목록 (나중에 /read 기능에서 사용)
+    // 이 메시지를 읽은 사용자 아이디 목록
     final HashSet<String> readUserIds = new HashSet<>();
 
     ChatMessage(int msgId, String type, String senderId, String senderName, String timestamp, String data) {

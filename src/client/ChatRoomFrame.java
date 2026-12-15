@@ -9,6 +9,7 @@ import java.awt.Font;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.HashMap;
+import java.util.HashSet;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -50,6 +51,8 @@ public class ChatRoomFrame extends JFrame {
     private final JScrollPane scrollPane;
     // 메시지 번호별 안 읽은 사람 수 라벨을 기억해 두고, /read_update가 오면 바로 갱신
     private final HashMap<Integer, JLabel> unreadLabels = new HashMap<>();
+    // 과거 기록과 실시간 메시지가 겹쳐 같은 메시지가 두 번 출력되지 않게 출력한 번호 기억
+    private final HashSet<Integer> shownMsgIds = new HashSet<>();
 
     private final JTextField inputField = new JTextField();
     private final JButton sendBtn = new JButton("전송");
@@ -269,6 +272,10 @@ public class ChatRoomFrame extends JFrame {
     // 서버에서 받은 메시지 한 줄을 화면 아래에 추가
     public void addMessage(String type, int msgId, String senderId, String senderName,
             String timestamp, int unreadCount, String data) {
+        if (!shownMsgIds.add(msgId)) {
+            return;
+        }
+
         JPanel row;
 
         if ("sys".equals(type)) {

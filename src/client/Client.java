@@ -245,6 +245,18 @@ public class Client {
                 }
                 break;
 
+            case "/history_res":
+                if (mainFrame != null && args.length == 9) {
+                    handleHistoryRes(args);
+                }
+                break;
+
+            case "/read_update":
+                if (args.length == 4) {
+                    handleReadUpdate(args);
+                }
+                break;
+
             case "/game_event":
                 miniGameController.handleGameEvent(args);
                 break;
@@ -387,9 +399,60 @@ public class Client {
     }
 
     // 서버에서 채팅 메시지(/chat_recv)를 받으면 목록 미리보기와 열린 채팅창을 갱신
+    // 채팅창이 열려 있으면 바로 읽은 것이므로 /read 전송
     void handleChatRecv(String[] args) {
-        String roomId = args[1];
-        String type = args[2];
+        updateLastMessage(args[1], args[7]);
+
+        if (showMessage(args)) {
+            send("/read", args[1], args[3]);
+        }
+    }
+
+    // 과거 기록(/history_res)은 순번/전체 칸을 빼면 /chat_recv와 같은 형식
+    // 마지막 메시지까지 받으면 /read 전송
+    void handleHistoryRes(String[] args) {
+        String[] msgArgs = {args[0], args[1], args[3], args[4], args[5], args[6], args[7], args[8]};
+        showMessage(msgArgs);
+
+        String[] seq = args[2].split("/");
+        if (seq.length == 2 && seq[0].equals(seq[1])) {
+            updateLastMessage(args[1], args[8]);
+            if (openRooms.containsKey(args[1])) {
+                send("/read", args[1], args[4]);
+            }
+        }
+    }
+
+    // /read_update\t방번호\t메시지ID\t안읽은수 수신 시 열린 채팅창의 숫자 갱신
+    void handleReadUpdate(String[] args) {
+        ChatRoomFrame frame = openRooms.get(args[1]);
+        if (frame == null) {
+            return;
+        }
+
+        try {
+            frame.updateUnread(Integer.parseInt(args[2]), Integer.parseInt(args[3]));
+        } catch (NumberFormatException e) {
+            return;
+        }
+    }
+
+    // 메인 화면 채팅방 목록의 최신 메시지 미리보기 갱신
+    void updateLastMessage(String roomId, String data) {
+        RoomItem room = rooms.get(roomId);
+        if (room != null) {
+            room.lastMessage = data;
+            mainFrame.refreshRoomList(rooms);
+        }
+    }
+
+    // /chat_recv 형식 메시지를 열린 채팅창에 출력 (창이 열려 있어 출력했으면 true)
+    boolean showMessage(String[] args) {
+        ChatRoomFrame frame = openRooms.get(args[1]);
+        if (frame == null) {
+            return false;
+        }
+
         int msgId;
         int unreadCount;
 
@@ -397,14 +460,11 @@ public class Client {
             msgId = Integer.parseInt(args[3]);
             unreadCount = Integer.parseInt(args[6]);
         } catch (NumberFormatException e) {
-            return;
+            return false;
         }
 
-        String senderField = args[4];
-        String timestamp = args[5];
-        String data = args[7];
-
         // 발신자 문자열("아이디:닉네임" 또는 "system")을 아이디와 닉네임으로 분리
+        String senderField = args[4];
         String senderId = senderField;
         String senderName = senderField;
         int sep = senderField.indexOf(':');
@@ -413,16 +473,8 @@ public class Client {
             senderName = senderField.substring(sep + 1);
         }
 
-        RoomItem room = rooms.get(roomId);
-        if (room != null) {
-            room.lastMessage = data;
-            mainFrame.refreshRoomList(rooms);
-        }
-
-        ChatRoomFrame frame = openRooms.get(roomId);
-        if (frame != null) {
-            frame.addMessage(type, msgId, senderId, senderName, timestamp, unreadCount, data);
-        }
+        frame.addMessage(args[2], msgId, senderId, senderName, args[5], unreadCount, args[7]);
+        return true;
     }
 
     // 선택한 채팅방 창을 열거나, 이미 열려 있으면 앞으로 가져오기
@@ -445,6 +497,9 @@ public class Client {
             frame.setGameActive();
         }
         frame.setVisible(true);
+
+        // 창을 새로 열 때마다 서버에 저장된 과거 대화를 불러옴
+        send("/history_req", roomId);
     }
 
     // 채팅창의 [초대] 버튼 클릭 시 아직 방에 없는 친구만 추려서 초대 창 열기
