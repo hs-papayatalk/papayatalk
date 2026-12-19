@@ -1,7 +1,7 @@
 package client;
 
 import java.awt.Component;
-import java.util.HashSet;
+import java.util.HashMap;
 
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
@@ -9,14 +9,41 @@ import javax.swing.SwingUtilities;
 // 서버에서 받은 금칙어 게임 프로토콜을 화면에 연결하는 클래스
 class MiniGameController {
     private final Client client;
-    private final HashSet<String> activeRoomIds = new HashSet<>();
+    // 금칙어 모집 중인 방의 제한 시간(초)
+    private final HashMap<String, Integer> readyRoomSeconds = new HashMap<>();
+    // 게임 진행 중인 방의 종료 예정 시각(ms) — 창을 닫았다 다시 열 때 남은 시간 복구에 사용
+    private final HashMap<String, Long> gameEndTimes = new HashMap<>();
+    // 게임 중 비공개로 보관했다가 종료 결과 팝업에서 공개할 금칙어 목록
+    private final HashMap<String, String> hiddenWords = new HashMap<>();
 
     MiniGameController(Client client) {
         this.client = client;
     }
 
     boolean isActive(String roomId) {
-        return activeRoomIds.contains(roomId);
+        return readyRoomSeconds.containsKey(roomId) || gameEndTimes.containsKey(roomId);
+    }
+
+    // 로그아웃 시 기존 계정의 게임 상태 초기화
+    void reset() {
+        readyRoomSeconds.clear();
+        gameEndTimes.clear();
+        hiddenWords.clear();
+    }
+
+    // 채팅창을 새로 열었을 때 현재 진행 중인 게임 상태와 남은 시간 타이머를 화면에 동기화
+    void syncRoomFrame(String roomId, ChatRoomFrame frame) {
+        Long endTime = gameEndTimes.get(roomId);
+        if (endTime != null) {
+            int remaining = (int) Math.max(0, Math.ceil((endTime - System.currentTimeMillis()) / 1000.0));
+            frame.resumeGameTimer(remaining);
+            return;
+        }
+
+        Integer readySec = readyRoomSeconds.get(roomId);
+        if (readySec != null) {
+            frame.showGameReady(readySec);
+        }
     }
 
     // /game_event 수신 처리
@@ -40,8 +67,6 @@ class MiniGameController {
 
         switch (eventType) {
             case "ready":
-                activeRoomIds.add(roomId);
-
                 int readySeconds;
                 try {
                     readySeconds = Integer.parseInt(data);
@@ -49,16 +74,22 @@ class MiniGameController {
                     return;
                 }
 
+                readyRoomSeconds.put(roomId, readySeconds);
+
+                // 채팅창이 닫혀 있으면 자동으로 먼저 연 뒤 금칙어 입력창 표시
+                if (frame == null) {
+                    client.openChatRoom(roomId);
+                    frame = client.openRooms.get(roomId);
+                }
                 if (frame != null) {
                     frame.showGameReady(readySeconds);
                 }
 
-                promptGameWord(roomId, readySeconds);
+                final int secForPrompt = readySeconds;
+                SwingUtilities.invokeLater(() -> promptGameWord(roomId, secForPrompt));
                 break;
 
             case "start":
-                activeRoomIds.add(roomId);
-
                 // START 데이터 형식: 제한시간,금칙어1,금칙어2,...
                 String[] startData = data.split(",", -1);
                 if (startData.length < 2) {
@@ -80,25 +111,25 @@ class MiniGameController {
                     words.append(startData[i]);
                 }
 
+                readyRoomSeconds.remove(roomId);
+                gameEndTimes.put(roomId, System.currentTimeMillis() + seconds * 1000L);
+                hiddenWords.put(roomId, words.toString());
+
                 if (frame != null) {
-                    frame.showGameStart(seconds, words.toString());
+                    frame.showGameStart(seconds);
                 } else {
                     JOptionPane.showMessageDialog(
                             parent,
-                            "금칙어 게임이 시작되었습니다!\n금칙어: " + words
-                                    + "\n제한 시간: " + seconds + "초",
+                            "금칙어 게임이 시작되었습니다!\n제한 시간: " + seconds + "초\n(금칙어는 게임 종료 시 공개됩니다)",
                             "게임 시작",
                             JOptionPane.INFORMATION_MESSAGE);
                 }
                 break;
 
             case "alert":
-                // ALERT 데이터는 서버가 만든 안내 문장 그대로 표시
+                // 경고는 팝업 대신 채팅창 안의 강조 시스템 안내 줄로 출력
                 if (frame != null) {
                     frame.showGameAlert(data);
-                } else {
-                    JOptionPane.showMessageDialog(
-                            parent, data, "금칙어 경고", JOptionPane.WARNING_MESSAGE);
                 }
                 break;
 
@@ -111,11 +142,13 @@ class MiniGameController {
     private void promptGameWord(String roomId, int seconds) {
         ChatRoomFrame frame = client.openRooms.get(roomId);
         Component parent = frame != null ? frame : client.mainFrame;
+        RoomItem room = client.rooms.get(roomId);
+        String roomPrefix = room != null ? "[" + room.title + "] " : "";
 
-        while (client.connected) {
+        while (client.connected && readyRoomSeconds.containsKey(roomId)) {
             String word = JOptionPane.showInputDialog(
                     parent,
-                    "게임에서 사용할 금칙어를 하나 입력하세요.\n"
+                    roomPrefix + "금칙어 게임에서 사용할 금칙어를 하나 입력하세요.\n"
                             + "모든 참여자가 제출하면 게임이 시작됩니다.\n"
                             + "제한 시간: " + seconds + "초",
                     "금칙어 제출",
@@ -159,7 +192,9 @@ class MiniGameController {
         }
 
         String roomId = args[1];
-        activeRoomIds.remove(roomId);
+        readyRoomSeconds.remove(roomId);
+        gameEndTimes.remove(roomId);
+        String revealedWords = hiddenWords.remove(roomId);
 
         StringBuilder resultText = new StringBuilder("금칙어 게임이 종료되었습니다!\n\n");
 
@@ -190,6 +225,10 @@ class MiniGameController {
 
         if (validCount == 0) {
             resultText.append("결과가 없습니다.");
+        }
+
+        if (revealedWords != null && !revealedWords.isEmpty()) {
+            resultText.append("\n공개된 금칙어: ").append(revealedWords);
         }
 
         ChatRoomFrame frame = client.openRooms.get(roomId);
