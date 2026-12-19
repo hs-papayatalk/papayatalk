@@ -3,13 +3,23 @@ package server;
 import java.io.IOException;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Set;
 
 // 채팅방 만들기(/create_room), 방 정보 전달(/room_info), 로그인 시 방 목록 복원을 처리하는 클래스
 // UserThread.run()의 synchronized(server) 안에서 호출되므로 여러 스레드가 동시에 건드려도 안전함
 public class RoomService {
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+    // 이미지 Base64 문자열 상한선 (약 1.1MB 바이너리 수준)
+    private static final int MAX_IMAGE_DATA_LENGTH = 1_500_000;
+    // 지원하는 기본 이모티콘 코드 목록
+    private static final Set<String> VALID_EMOJIS = new HashSet<>(Arrays.asList(
+            "emo_smile", "emo_joy", "emo_heart", "emo_thumbsup",
+            "emo_cry", "emo_wow", "emo_angry", "emo_party"));
 
     final Server server;
     // 만들어진 순서대로 채팅방을 담아두고 방번호로 바로 찾기 위한 맵
@@ -101,11 +111,33 @@ public class RoomService {
             return;
         }
 
-        // 추후 emoji, img 유형을 이 분기에 바로 추가할 수 있게 구성
+        // 메시지 유형별 유효성 검사 (text / emoji / img)
         switch (type) {
             case "text":
                 if (data.trim().isEmpty()) {
                     sender.send("/error", "/chat", "메시지를 입력해 주세요.");
+                    return;
+                }
+                break;
+
+            case "emoji":
+                if (!VALID_EMOJIS.contains(data)) {
+                    sender.send("/error", "/chat", "지원하지 않는 이모티콘입니다.");
+                    return;
+                }
+                break;
+
+            case "img":
+                if (data.isEmpty()) {
+                    sender.send("/error", "/chat", "이미지 데이터가 비어 있습니다.");
+                    return;
+                }
+                if (data.length() > MAX_IMAGE_DATA_LENGTH) {
+                    sender.send("/error", "/chat", "이미지 용량이 너무 큽니다.");
+                    return;
+                }
+                if (!isValidBase64(data)) {
+                    sender.send("/error", "/chat", "이미지 데이터 형식이 올바르지 않습니다.");
                     return;
                 }
                 break;
@@ -120,7 +152,10 @@ public class RoomService {
         saveRooms();
 
         sendChatRecv(room, msg);
-        server.miniGameService.checkMessage(room, sender, data);
+        // 금칙어 게임 검사는 텍스트 메시지에만 적용 (이미지 Base64 오탐 방지)
+        if ("text".equals(type)) {
+            server.miniGameService.checkMessage(room, sender, data);
+        }
     }
 
     // 19번 프로토콜: /read\t방번호\t마지막읽은메시지ID
@@ -357,5 +392,15 @@ public class RoomService {
             sb.append(", ").append(target.name);
         }
         return sb.toString();
+    }
+
+    // 전송된 이미지 문자열이 정상 Base64 형식인지 확인
+    private boolean isValidBase64(String data) {
+        try {
+            Base64.getDecoder().decode(data);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 }

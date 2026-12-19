@@ -9,6 +9,8 @@ public class RoomItem {
     final ArrayList<String> memberIds = new ArrayList<>();
     final ArrayList<String> memberNames = new ArrayList<>();
     String lastMessage = "";
+    // 채팅창이 닫혀 있는 동안 새로 도착한 안 읽은 메시지 수
+    int unreadCount = 0;
 
     RoomItem(String roomId, String title, String memberListStr) {
         this.roomId = roomId;

@@ -176,9 +176,8 @@ public class MiniGameService {
                 int score = game.penalties.get(sender.user.id) + 1;
                 game.penalties.put(sender.user.id, score);
 
-                // ALERT 데이터는 탭으로 나누지 않는 일반 안내 문장으로 전송
-                String data = sender.user.name + "님이 금칙어 '" + word
-                        + "'를 사용했습니다. 누적 벌점: " + score + "점";
+                // ALERT 데이터는 금칙어 단어를 숨긴 채 감점 사실만 안내 (게임 종료 시 공개)
+                String data = sender.user.name + "님이 금칙어를 사용했습니다! (누적 벌점: " + score + "점)";
                 broadcast(game, "/game_event", room.roomId, "alert", data);
                 break; // 한 메시지에서 여러 금칙어가 있어도 벌점은 1점만 추가
             }

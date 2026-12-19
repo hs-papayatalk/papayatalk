@@ -19,10 +19,12 @@ import javax.swing.ListSelectionModel;
 public class InviteDialog extends JDialog {
     private final Client client;
 
+    private final JLabel guideLabel = new JLabel("초대할 친구를 선택하세요");
     private final DefaultListModel<String> listModel = new DefaultListModel<>();
     private final ArrayList<String> friendIds = new ArrayList<>();
     private final JList<String> friendList = new JList<>(listModel);
     private final JButton inviteBtn = new JButton("초대");
+    private final JButton addFriendBtn = new JButton("친구 추가");
 
     private String targetRoomId;
     private boolean inviting;
@@ -48,26 +50,36 @@ public class InviteDialog extends JDialog {
         panel.setLayout(null);
         setContentPane(panel);
 
-        JLabel label = new JLabel("초대할 친구를 선택하세요");
-        label.setBounds(20, 15, 260, 24);
-        panel.add(label);
+        guideLabel.setBounds(20, 15, 265, 24);
+        panel.add(guideLabel);
 
         friendList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         JScrollPane scroll = new JScrollPane(friendList);
         scroll.setBounds(20, 45, 265, 165);
         panel.add(scroll);
 
-        inviteBtn.setBounds(20, 225, 128, 32);
+        inviteBtn.setBounds(20, 225, 84, 32);
+        inviteBtn.setFocusable(false);
         panel.add(inviteBtn);
 
+        addFriendBtn.setBounds(110, 225, 92, 32);
+        addFriendBtn.setFocusable(false);
+        panel.add(addFriendBtn);
+
         JButton cancelBtn = new JButton("취소");
-        cancelBtn.setBounds(157, 225, 128, 32);
+        cancelBtn.setBounds(208, 225, 77, 32);
+        cancelBtn.setFocusable(false);
         panel.add(cancelBtn);
 
         inviteBtn.addActionListener(e -> submitInvite());
+        addFriendBtn.addActionListener(e -> {
+            inviting = false;
+            setVisible(false);
+            client.openUserSearch("");
+        });
         cancelBtn.addActionListener(e -> {
             inviting = false;
-            inviteBtn.setEnabled(true);
+            inviteBtn.setEnabled(!friendIds.isEmpty());
             setVisible(false);
         });
     }
@@ -86,7 +98,15 @@ public class InviteDialog extends JDialog {
         }
 
         friendList.clearSelection();
-        inviteBtn.setEnabled(!friendIds.isEmpty());
+        boolean hasInvitable = !friendIds.isEmpty();
+        if (hasInvitable) {
+            guideLabel.setText("초대할 친구를 선택하세요");
+        } else {
+            guideLabel.setText("초대할 수 있는 친구가 없습니다.");
+            listModel.addElement("모든 친구가 이미 참여 중이거나 친구가 없습니다.");
+        }
+        friendList.setEnabled(hasInvitable);
+        inviteBtn.setEnabled(hasInvitable);
 
         setLocationRelativeTo(anchor);
         setVisible(true);
